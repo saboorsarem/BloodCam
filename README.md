@@ -33,8 +33,10 @@ Windows (7):
 wrote clip.avi (300 frames, 41200000 bytes, 10041 ms)
 
 > bloodcam record --source window --window-title "Notepad" --out notepad.avi --duration 5
+wrote notepad.avi (150 frames, 12800000 bytes, 5012 ms)
+
 > bloodcam --version
-BloodCam 0.1.0
+BloodCam 0.1.1
 > bloodcam --help
 ```
 
@@ -66,6 +68,29 @@ Run `bloodcam` with no arguments (or `bloodcam gui`):
 - Live timer and frame counter, the output path, and **Open folder**
 - Settings persist to `%APPDATA%\BloodCam\settings.json`; recordings land in
   `%USERPROFILE%\Videos\bloodcam-<UTC stamp>.avi`
+
+### Window mode
+
+Pick **Window** in the source selector. BloodCam lists every visible top-level window that
+has a title (hidden, owned and minimized windows are skipped) in a scrollable list; click one
+to select it, or type part of a title into the field to match the first window whose title
+contains it (case-insensitive). The selected title is shown above the controls and in the
+status line. Record refuses to start with an empty selection ("select a window or type a
+title"), and the recording stops with a clear message — saving the frames captured so far —
+if the window is closed or minimized while recording. Switching the source resets the frame
+counter, timer and file path so a new session never inherits the previous one.
+
+## How capture works
+
+| Source | Mechanism |
+|---|---|
+| Screen | DXGI Desktop Duplication of the chosen monitor, cropped to `--size` around its centre |
+| Window | The window's visible frame (`DwmGetWindowAttribute` `DWMWA_EXTENDED_FRAME_BOUNDS`, falling back to `GetWindowRect`) turned into a rectangle crop of the monitor that holds it |
+
+When the duplication path returns a blank frame (RDP sessions, some virtual displays),
+BloodCam switches to a GDI `BitBlt` capture of the same rectangle for the rest of the session.
+Windows Graphics Capture is not reachable from the Blood 0.0.25 bindings; see
+[GAP_ANALYSIS.md](GAP_ANALYSIS.md) for the design note and the plan.
 
 ## Output format
 
@@ -110,7 +135,7 @@ link block, and verifies TLS bounds on the linked executable.
 | `src/config.blood` | Pure logic: CLI parsing, settings JSON, naming, bitrate math, exit codes |
 | `src/avi.blood` | Pure-Blood RIFF AVI writer (MJPEG stream + idx1) |
 | `src/capture.blood` | `extern service CaptureHost` over the C shim, monitor/window enumeration |
-| `src/capture_win.c` | DXGI Desktop Duplication + GDI fallback + window enumeration |
+| `src/capture_win.c` | DXGI Desktop Duplication + GDI fallback, window enumeration, title probe |
 | `src/recorder.blood` | Recording loop: pacing, frame encode, file write |
 | `src/gui.blood` | `ui.app` window, settings persistence, folder opener |
 | `src/*_tests.blood` | VM tests for every pure module |
@@ -122,7 +147,10 @@ link block, and verifies TLS bounds on the linked executable.
 - **MJPEG/AVI, not H.264/MP4.** FFmpeg FFI needs libav dev libraries and a large symbol
   table; the fallback (pure-Blood MJPEG in AVI) is what ships.
 - **Window capture is a crop.** Windows Graphics Capture is unreachable from the current
-  bindings, so a window is recorded as the crop of its screen rectangle.
+  bindings, so a window is recorded as the crop of its screen rectangle; whatever covers
+  that rectangle is recorded with it, and a window that moves or resizes keeps the crop
+  chosen at the start of the recording (it stops with a message if the window is closed or
+  minimized).
 - **Fixed crop size, no scaling.** Capture size is a centred crop of the monitor.
 - **No scenes, plugins, streaming, hotkeys or transitions** — this is a recorder, not an OBS
   replacement. See [GAP_ANALYSIS.md](GAP_ANALYSIS.md) for the full list.

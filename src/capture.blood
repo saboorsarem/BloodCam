@@ -10,6 +10,7 @@ pub extern service CaptureHost {
     fn capture_close() = "bloodcam_capture_close"
     fn window_count() -> i32 = "bloodcam_window_count"
     fn window_info(index: i32, mut title: [u8], mut rect: [i64]) -> i32 = "bloodcam_window_info"
+    fn window_probe(query: [u8], mut rect: [i64]) -> i32 = "bloodcam_window_probe"
 }
 
 @derive(Copy)
@@ -58,31 +59,58 @@ pub fn list_windows() -> Vec<WindowInfo> needs { CaptureHost } {
         let rect: Vec<i64> = [0i64, 0i64, 0i64, 0i64].to_vec()
         let rc: i32 = CaptureHost.window_info(i, mut title, mut rect)
         if rc == 0 {
-            let t: str = std.bytes.to_str(title) ?? ""
-            let cut: u64 = t.len()
-            for k in 0..t.len() {
-                if t.byte(k) == 0u8 {
+            let cut: u64 = title.len()
+            for k in 0..title.len() {
+                if title.byte(k) == 0u8 {
                     cut = k
                     break
                 }
             }
-            out.push(WindowInfo { index: i.to_u64(), title: t[0..cut].clone(), x: rect[0], y: rect[1], w: rect[2], h: rect[3] })
+            let t: str = if cut > 0u64 { std.text.from_utf8_lossy(title.view_range(0u64, cut)) } else { "" }
+            out.push(WindowInfo { index: i.to_u64(), title: t, x: rect[0], y: rect[1], w: rect[2], h: rect[3] })
         }
         i = i + 1
     }
     out
 }
 
-pub fn find_window(title: str) -> Option<WindowInfo> needs { CaptureHost } {
-    let want: str = std.text.lower(title)
-    let wins: Vec<WindowInfo> = list_windows()
+/// Case-insensitive substring match between a window title and the user's query.
+/// An empty query never matches, so "no filter" cannot silently pick a window.
+pub fn match_window_title(title: str, query: str) -> bool {
+    if query.len() == 0u64 || title.len() == 0u64 { return false }
+    std.text.lower(title).contains(std.text.lower(query))
+}
+
+/// A window is offerable when it has a title and a real frame: the C shim already
+/// drops hidden, owned and minimized windows, and this guards the Blood side too.
+pub fn window_listed(w: WindowInfo) -> bool {
+    w.title.len() > 0u64 && w.w > 8i64 && w.h > 8i64
+}
+
+/// First listed window whose title matches the query.
+pub fn pick_window(wins: Vec<WindowInfo>, query: str) -> Option<WindowInfo> {
     for i in 0..wins.len() {
         let w: WindowInfo = wins[i]
-        if want.len() > 0u64 && std.text.lower(w.title).contains(want) {
+        if window_listed(w) && match_window_title(w.title, query) {
             return .Some(w.clone())
         }
     }
     .None
+}
+
+@derive(Copy)
+pub enum WindowState { Found, Missing, Minimized }
+
+/// Live check used while a window recording runs: the C shim re-resolves the title on
+/// every call and reports whether the window still exists, is minimised, or is gone.
+pub fn window_state(query: str) -> WindowState needs { CaptureHost } {
+    if query.len() == 0u64 { return .Missing }
+    let rect: Vec<i64> = [0i64, 0i64, 0i64, 0i64].to_vec()
+    let bytes: [u8] = query
+    let rc: i32 = CaptureHost.window_probe(bytes, mut rect)
+    if rc == 0i32 { return .Found }
+    if rc == -2i32 { return .Minimized }
+    .Missing
 }
 
 // --- capture session -------------------------------------------------------------

@@ -9,6 +9,12 @@
 #include <d3d11.h>
 #include <dxgi1_2.h>
 
+#ifndef DWMWA_EXTENDED_FRAME_BOUNDS
+#define DWMWA_EXTENDED_FRAME_BOUNDS 9
+#endif
+// From dwmapi.lib; declared here so the shim needs no extra SDK header.
+HRESULT WINAPI DwmGetWindowAttribute(HWND hwnd, DWORD attribute, PVOID value, DWORD size);
+
 static ID3D11Device *g_dev = NULL;
 static ID3D11DeviceContext *g_ctx = NULL;
 static IDXGIOutputDuplication *g_dup = NULL;
@@ -313,22 +319,54 @@ void bloodcam_capture_close(void) { release_all(); }
 typedef struct WinEntry {
     HWND hwnd;
     RECT rect;
-    char title[160];
+    char title[512];
 } WinEntry;
 
 static WinEntry g_windows[BLOODCAM_MAX_WINDOWS];
 static int g_window_count = 0;
 
+// Visible frame bounds: DWMWA_EXTENDED_FRAME_BOUNDS drops the resize shadow that
+// GetWindowRect includes, falling back to GetWindowRect when DWM is unavailable.
+static void window_bounds(HWND hwnd, RECT *out) {
+    RECT ex;
+    if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &ex, sizeof(ex)))) {
+        *out = ex;
+        return;
+    }
+    GetWindowRect(hwnd, out);
+}
+
+static int title_contains_ci(const char *haystack, const char *needle, size_t needle_len) {
+    if (needle_len == 0u) return 0;
+    size_t hlen = 0;
+    while (haystack[hlen] != 0) hlen++;
+    if (needle_len > hlen) return 0;
+    for (size_t i = 0; i + needle_len <= hlen; i++) {
+        size_t k = 0;
+        while (k < needle_len) {
+            char a = haystack[i + k];
+            char b = needle[k];
+            if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+            if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
+            if (a != b) break;
+            k++;
+        }
+        if (k == needle_len) return 1;
+    }
+    return 0;
+}
+
 static BOOL CALLBACK collect_window(HWND hwnd, LPARAM lparam) {
     (void)lparam;
     if (g_window_count >= BLOODCAM_MAX_WINDOWS) return FALSE;
     if (!IsWindowVisible(hwnd)) return TRUE;
+    if (IsIconic(hwnd)) return TRUE;
     if (GetWindow(hwnd, GW_OWNER) != NULL) return TRUE;
-    wchar_t wtitle[160];
-    int n = GetWindowTextW(hwnd, wtitle, 160);
+    wchar_t wtitle[256];
+    int n = GetWindowTextW(hwnd, wtitle, 256);
     if (n <= 0) return TRUE;
     RECT r;
-    if (!GetWindowRect(hwnd, &r)) return TRUE;
+    window_bounds(hwnd, &r);
     if (r.right - r.left < 8 || r.bottom - r.top < 8) return TRUE;
     WinEntry *e = &g_windows[g_window_count];
     e->hwnd = hwnd;
@@ -345,7 +383,7 @@ int32_t bloodcam_window_count(void) {
 }
 
 // Writes the title of window `index` into `title` (UTF-8, NUL-terminated) and its
-// screen rectangle [left, top, width, height] into rect[0..4].
+// visible frame rectangle [left, top, width, height] into rect[0..4].
 int32_t bloodcam_window_info(int32_t index, uint8_t *title, size_t title_cap, int64_t *rect, size_t rect_len) {
     if (index < 0 || index >= g_window_count) return -1;
     WinEntry *e = &g_windows[index];
@@ -364,4 +402,51 @@ int32_t bloodcam_window_info(int32_t index, uint8_t *title, size_t title_cap, in
         rect[3] = e->rect.bottom - e->rect.top;
     }
     return 0;
+}
+
+typedef struct ProbeCtx {
+    const char *needle;
+    size_t needle_len;
+    int minimised;
+    RECT rect;
+} ProbeCtx;
+
+static BOOL CALLBACK probe_window(HWND hwnd, LPARAM lp) {
+    ProbeCtx *c = (ProbeCtx *)lp;
+    if (!IsWindowVisible(hwnd)) return TRUE;
+    if (GetWindow(hwnd, GW_OWNER) != NULL) return TRUE;
+    wchar_t wtitle[256];
+    int n = GetWindowTextW(hwnd, wtitle, 256);
+    if (n <= 0) return TRUE;
+    char title[1024];
+    WideCharToMultiByte(CP_UTF8, 0, wtitle, -1, title, (int)sizeof(title), NULL, NULL);
+    if (!title_contains_ci(title, c->needle, c->needle_len)) return TRUE;
+    if (IsIconic(hwnd)) {
+        c->minimised = 1;
+        return TRUE;
+    }
+    window_bounds(hwnd, &c->rect);
+    return FALSE;
+}
+
+// Resolves a visible top-level window whose title contains `query` (case-insensitive,
+// UTF-8). Returns 0 and writes [left, top, width, height] into rect on a match, -1 when
+// nothing matches, and -2 when the only matching window is minimised.
+int32_t bloodcam_window_probe(const uint8_t *query, size_t query_len, int64_t *rect, size_t rect_len) {
+    if (!query || query_len == 0u) return -1;
+    ProbeCtx ctx;
+    ZeroMemory(&ctx, sizeof(ctx));
+    ctx.needle = (const char *)query;
+    ctx.needle_len = query_len;
+    EnumWindows(probe_window, (LPARAM)&ctx);
+    if (ctx.rect.right > ctx.rect.left) {
+        if (rect && rect_len >= 4) {
+            rect[0] = ctx.rect.left;
+            rect[1] = ctx.rect.top;
+            rect[2] = ctx.rect.right - ctx.rect.left;
+            rect[3] = ctx.rect.bottom - ctx.rect.top;
+        }
+        return 0;
+    }
+    return ctx.minimised ? -2 : -1;
 }

@@ -4,8 +4,8 @@ const FPS_CHOICES: [str; 2] = ["30", "60"]
 const RATE_CHOICES: [str; 3] = ["4000", "6000", "8000"]
 const SOURCE_CHOICES: [str; 2] = ["Screen", "Window"]
 
-@derive(Copy, Eq)
-pub enum GuiMsg { PickSource(u64), PickFps(u64), PickRate(u64), Toggle, PauseToggle, Tick, OpenFolder, SaveSettings }
+@derive(Eq)
+pub enum GuiMsg { PickSource(u64), PickFps(u64), PickRate(u64), Toggle, PauseToggle, Tick, OpenFolder, SaveSettings, WindowTitleInput(str), PickWindow(u64), RefreshWindows }
 
 pub struct GuiState {
     pub source: str = "screen"
@@ -30,7 +30,8 @@ pub struct GuiState {
     pub buf: std.bytes.Bytes = std.bytes.Bytes.new()
     pub rect: SourceRect = SourceRect { monitor: 0, cx: 0, cy: 0, cw: 0, ch: 0 }
     pub interval_ns: u64 = 33333333
-    pub pending_stop: bool = false
+    pub windows: Vec<WindowInfo> = []
+    pub stop_note: str = ""
 }
 
 pub fn gui_state_from_settings(s: Settings) -> GuiState {
@@ -48,6 +49,36 @@ pub fn gui_state_from_settings(s: Settings) -> GuiState {
 
 pub fn gui_settings(s: GuiState) -> Settings {
     Settings { source: s.source.clone(), fps: s.fps, bitrate_kbps: s.bitrate_kbps, out_dir: s.out_dir.clone(), window_title: s.window_title.clone(), width: s.width, height: s.height, monitor: s.monitor }
+}
+
+/// Clears the per-recording counters so a new session never inherits the last one.
+pub fn gui_reset_counters(mut s: GuiState) {
+    s.frames = 0u64
+    s.elapsed_ms = 0u64
+    s.accum_ms = 0u64
+    s.recording = false
+    s.paused = false
+    s.out_path = ""
+    s.stop_note = ""
+}
+
+/// Switches the capture source and resets every recording counter with it.
+pub fn gui_switch_source(mut s: GuiState, index: u64) {
+    if s.recording { return }
+    s.source = if index == 1u64 { "window" } else { "screen" }
+    gui_reset_counters(mut s)
+    s.status = "Ready"
+}
+
+/// Shortens a window title for the picker list.
+pub fn short_title(t: str, max: u64) -> str {
+    if t.len() <= max { return t.clone() }
+    let cut: u64 = if max > 3u64 { max - 3u64 } else { 0u64 }
+    "${t[0..cut]}..."
+}
+
+fn refresh_windows(mut s: GuiState) needs { CaptureHost } {
+    s.windows = list_windows()
 }
 
 fn gui_source_index(s: GuiState) -> u64 {
@@ -70,7 +101,32 @@ pub fn gui_draw(s: GuiState, mut v: ui.View<GuiMsg>) {
             v.label("Source")
             ui.kit.segments(mut v, "source", SOURCE_CHOICES, gui_source_index(s), 180.0, .Dark, |i| GuiMsg.PickSource(i))
             if s.source == "window" {
-                v.label("Window: ${if s.window_title == "" { "(first match by title)" } else { s.window_title }}")
+                let fst = ui.Style {
+                    bg: .Some(ui.Color.from_rgb(0x1F1F1Fu32, 1.0))
+                    color: .Some(ui.Color.from_rgb(0xE6E6E6u32, 1.0))
+                    border_w: 1.0
+                    border: .Some(ui.Color.from_rgb(0x3A3A3Au32, 1.0))
+                    radius: 5.0
+                    pad: ui.Insets.xy(8.0, 4.0)
+                    font: ui.Font.sized(12.0, ui.FACE_REGULAR)
+                }
+                let fsid = v.style(fst)
+                let fspec = ui.FieldSpec { style: fsid, font: .Some(fst.font) }
+                v.field("window-title", "Window title or part of it", s.window_title, fspec, { move t => GuiMsg.WindowTitleInput(t) })
+                ui.kit.button(mut v, "win-refresh", "Refresh list", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, GuiMsg.RefreshWindows)
+                if s.windows.len() == 0u64 {
+                    v.label("No visible windows yet - open the app you want to record, then Refresh list.")
+                } else {
+                    v.label("Visible windows (${s.windows.len()}) - click one to select it:")
+                    v.scroll("win-list", ui.Box { h: .Fixed(168.0), gap: 4.0 }) { mut v =>
+                        for i in 0..s.windows.len() {
+                            let w: WindowInfo = s.windows[i]
+                            let picked: bool = w.title == s.window_title
+                            ui.kit.button(mut v, "win-${w.index}", short_title(w.title, 52u64), ui.kit.ButtonStyle { kind: if picked { .Primary } else { .Ghost }, size: .Sm }, .Dark, GuiMsg.PickWindow(w.index))
+                        }
+                    }
+                }
+                v.label(if s.window_title == "" { "No window selected - pick one above or type a title" } else { "Window: ${s.window_title}" })
             } else {
                 v.label("Monitor ${s.monitor} - capture ${s.width}x${s.height} from the centre")
             }
@@ -105,8 +161,29 @@ pub fn gui_draw(s: GuiState, mut v: ui.View<GuiMsg>) {
 pub fn gui_on(mut s: GuiState, move msg: GuiMsg, mut cmds: ui.Cmds<GuiMsg>) needs { CaptureHost, std.sys.Fs, std.sys.Clock, std.sys.Env, ui.desktop.DesktopSys, ui.desktop.Host } {
     match msg {
         GuiMsg.PickSource(i) => {
+            gui_switch_source(mut s, i)
+            if s.source == "window" {
+                refresh_windows(mut s)
+            }
+        }
+        GuiMsg.WindowTitleInput(t) => {
             if !s.recording {
-                s.source = if i == 1u64 { "window" } else { "screen" }
+                s.window_title = t
+            }
+        }
+        GuiMsg.PickWindow(index) => {
+            if !s.recording {
+                for i in 0..s.windows.len() {
+                    let w: WindowInfo = s.windows[i]
+                    if w.index == index {
+                        s.window_title = w.title.clone()
+                    }
+                }
+            }
+        }
+        GuiMsg.RefreshWindows => {
+            if !s.recording {
+                refresh_windows(mut s)
             }
         }
         GuiMsg.PickFps(i) => {
@@ -148,6 +225,14 @@ pub fn gui_on(mut s: GuiState, move msg: GuiMsg, mut cmds: ui.Cmds<GuiMsg>) need
             if s.recording && !s.paused {
                 let now_ns: u64 = std.time.wall_ns().to_u64()
                 s.elapsed_ms = s.accum_ms + (now_ns - s.resume_ns) / 1000000u64
+                if s.source == "window" {
+                    let ws: WindowState = window_state(s.window_title)
+                    if ws is .Minimized || ws is .Missing {
+                        s.stop_note = if ws is .Minimized { "the window was minimized" } else { "the window was closed" }
+                        gui_stop(mut s)
+                        return
+                    }
+                }
                 let got: bool = capture_grab_into(mut s.cap, mut s.buf)
                 if !s.cap.open {
                     s.status = "Capture lost - stopping"
@@ -231,9 +316,14 @@ fn gui_start(mut s: GuiState) -> bool needs { CaptureHost, std.sys.Clock } {
     s.frames = 0u64
     s.elapsed_ms = 0u64
     s.accum_ms = 0u64
-    s.resume_ns = std.time.wall_ns().to_u64()
     s.out_path = ""
-    s.status = "Recording ${cap.width}x${cap.height} at ${s.fps} fps"
+    s.stop_note = ""
+    s.resume_ns = std.time.wall_ns().to_u64()
+    if s.source == "window" {
+        s.status = "Recording window \"${short_title(s.window_title, 42u64)}\" at ${cap.width}x${cap.height}, ${s.fps} fps"
+    } else {
+        s.status = "Recording ${cap.width}x${cap.height} at ${s.fps} fps"
+    }
     true
 }
 
@@ -265,7 +355,11 @@ fn gui_stop(mut s: GuiState) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, Cap
     if written {
         s.out_path = path.clone()
         s.last_out = path
-        s.status = "Saved ${count} frames to ${name}"
+        if s.stop_note != "" {
+            s.status = "Saved ${count} frames to ${name} - ${s.stop_note}"
+        } else {
+            s.status = "Saved ${count} frames to ${name}"
+        }
         let _ = save_settings(gui_settings(s))
     } else {
         s.status = "Could not write ${path}"
@@ -294,7 +388,7 @@ fn default_dir() -> str needs { std.sys.Env } {
 pub fn run_gui() -> u8 needs { ui.WindowHost, CaptureHost, std.sys.Fs, std.sys.Clock, std.sys.Env, ui.desktop.DesktopSys, ui.desktop.Host } {
     let cfg: Settings = load_settings()
     let state: GuiState = gui_state_from_settings(cfg)
-    ui.app.run("BloodCam ${VERSION}", 560.0, 420.0, state, gui_draw, gui_on)
+    ui.app.run("BloodCam ${VERSION}", 560.0, 760.0, state, gui_draw, gui_on)
 }
 
 fn settings_path() -> str needs { std.sys.Env } {

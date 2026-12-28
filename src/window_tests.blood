@@ -1,0 +1,96 @@
+namespace bloodcam
+
+priv fn win(i: u64, title: str, x: i64, y: i64, w: i64, h: i64) -> WindowInfo {
+    WindowInfo { index: i, title: title.clone(), x, y, w, h }
+}
+
+test "window list keeps only titled windows with a real frame" {
+    assert window_listed(win(1u64, "Notepad", 10i64, 10i64, 800i64, 600i64))
+    assert !window_listed(win(2u64, "", 10i64, 10i64, 800i64, 600i64))
+    assert !window_listed(win(3u64, "Tiny", 0i64, 0i64, 8i64, 600i64))
+    assert !window_listed(win(4u64, "Flat", 0i64, 0i64, 800i64, 8i64))
+    assert !window_listed(win(5u64, "Gone", -32000i64, -32000i64, 0i64, 0i64))
+}
+
+test "window title match is a case-insensitive substring" {
+    assert match_window_title("Untitled - Notepad", "notepad")
+    assert match_window_title("Untitled - Notepad", "TITLED")
+    assert match_window_title("Blood Project | Capy", "project")
+    assert !match_window_title("Untitled - Notepad", "calculator")
+    assert !match_window_title("Untitled - Notepad", "")
+    assert !match_window_title("", "notepad")
+}
+
+test "pick_window skips untitled entries and returns the first match" {
+    let wins: Vec<WindowInfo> = [
+        win(1u64, "", 0i64, 0i64, 100i64, 100i64),
+        win(2u64, "Terminal", 0i64, 0i64, 900i64, 700i64),
+        win(3u64, "Terminal - second", 0i64, 0i64, 900i64, 700i64)
+    ]
+    let first: WindowInfo = pick_window(wins, "term") ?? return
+    assert first.index == 2u64 && first.title == "Terminal"
+    let none: Option<WindowInfo> = pick_window(wins, "chrome")
+    assert none is .None
+    let empty: Option<WindowInfo> = pick_window(wins, "")
+    assert empty is .None
+}
+
+test "window crop clamps to the monitor" {
+    // fully inside
+    let a: SourceRect = window_crop(100i64, 100i64, 800i64, 600i64, 0i64, 0i64, 1920i64, 1200i64)
+    assert a.cx == 100i32 && a.cy == 100i32 && a.cw == 800i32 && a.ch == 600i32
+    // hanging off the left and top edges
+    let b: SourceRect = window_crop(-50i64, -20i64, 400i64, 300i64, 0i64, 0i64, 1920i64, 1200i64)
+    assert b.cx == 0i32 && b.cy == 0i32 && b.cw == 350i32 && b.ch == 280i32
+    // hanging off the right and bottom edges
+    let c: SourceRect = window_crop(1800i64, 1100i64, 400i64, 300i64, 0i64, 0i64, 1920i64, 1200i64)
+    assert c.cx == 1800i32 && c.cy == 1100i32 && c.cw == 120i32 && c.ch == 100i32
+    // completely outside the monitor
+    let d: SourceRect = window_crop(3000i64, 3000i64, 400i64, 300i64, 0i64, 0i64, 1920i64, 1200i64)
+    assert d.cw == 0i32 && d.ch == 0i32
+    // a second monitor to the right keeps its own origin
+    let e: SourceRect = window_crop(2000i64, 100i64, 1280i64, 720i64, 1920i64, 0i64, 1280i64, 1024i64)
+    assert e.cx == 2000i32 && e.cy == 100i32 && e.cw == 1200i32 && e.ch == 720i32
+}
+
+test "window centre picks the monitor that holds it" {
+    let mons: Vec<Monitor> = [
+        Monitor { index: 0u64, x: 0i64, y: 0i64, w: 1920i64, h: 1080i64 },
+        Monitor { index: 1u64, x: 1920i64, y: 0i64, w: 1280i64, h: 1024i64 }
+    ]
+    assert monitor_for_window(mons, 100i64, 100i64, 800i64, 600i64) == 0u64
+    assert monitor_for_window(mons, 2000i64, 100i64, 800i64, 600i64) == 1u64
+    assert monitor_for_window(mons, 5000i64, 5000i64, 800i64, 600i64) == 0u64
+}
+
+test "switching source resets the recording counters" {
+    let s: GuiState = GuiState {}
+    s.source = "screen"
+    s.frames = 574u64
+    s.elapsed_ms = 12345u64
+    s.accum_ms = 900u64
+    s.recording = false
+    s.paused = false
+    s.out_path = "C:\\Videos\\old.avi"
+    s.window_title = "Old window"
+    gui_switch_source(mut s, 1u64)
+    assert s.source == "window"
+    assert s.frames == 0u64 && s.elapsed_ms == 0u64 && s.accum_ms == 0u64
+    assert !s.recording && !s.paused && s.out_path == ""
+    gui_switch_source(mut s, 0u64)
+    assert s.source == "screen" && s.frames == 0u64
+}
+
+test "source switch is ignored while recording" {
+    let s: GuiState = GuiState {}
+    s.recording = true
+    s.frames = 10u64
+    gui_switch_source(mut s, 1u64)
+    assert s.source == "screen" && s.frames == 10u64 && s.recording
+}
+
+test "picker labels shorten long titles" {
+    assert short_title("Notepad", 20u64) == "Notepad"
+    assert short_title("0123456789abcdefghij", 10u64) == "0123456..."
+    assert short_title("", 10u64) == ""
+}

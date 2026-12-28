@@ -63,37 +63,53 @@ struct SourceRect {
     pub ch: i32 = 0
 }
 
+/// Clamps a window rectangle to the monitor it sits on. A window hanging off the edge
+/// yields the visible part; a window entirely outside the monitor yields an empty crop.
+pub fn window_crop(win_x: i64, win_y: i64, win_w: i64, win_h: i64, mon_x: i64, mon_y: i64, mon_w: i64, mon_h: i64) -> SourceRect {
+    let cx: i64 = if win_x < mon_x { mon_x } else { win_x }
+    let cy: i64 = if win_y < mon_y { mon_y } else { win_y }
+    let right: i64 = win_x + win_w
+    let bottom: i64 = win_y + win_h
+    if right > mon_x + mon_w { right = mon_x + mon_w }
+    if bottom > mon_y + mon_h { bottom = mon_y + mon_h }
+    let cw: i64 = right - cx
+    let ch: i64 = bottom - cy
+    if cw < 16i64 || ch < 16i64 {
+        return SourceRect { monitor: 0u64, cx: 0i32, cy: 0i32, cw: 0i32, ch: 0i32 }
+    }
+    SourceRect { monitor: 0u64, cx: cx.to_i32(), cy: cy.to_i32(), cw: cw.to_i32(), ch: ch.to_i32() }
+}
+
+/// Monitor whose rectangle contains the centre of a window.
+pub fn monitor_for_window(mons: Vec<Monitor>, win_x: i64, win_y: i64, win_w: i64, win_h: i64) -> u64 {
+    let wx: i64 = win_x + win_w / 2i64
+    let wy: i64 = win_y + win_h / 2i64
+    for i in 0..mons.len() {
+        let m: Monitor = mons[i]
+        if wx >= m.x && wx < m.x + m.w && wy >= m.y && wy < m.y + m.h {
+            return m.index
+        }
+    }
+    0u64
+}
+
 fn resolve_source(opts: CliArgs) -> (SourceRect, str) needs { CaptureHost } {
     let mons: Vec<Monitor> = list_monitors()
     if mons.len() == 0u64 {
         return (SourceRect { monitor: 0u64, cx: 0i32, cy: 0i32, cw: 1280i32, ch: 720i32 }, "no capturable monitor found")
     }
-    let wi: u64 = if opts.source == "window" { 1u64 } else { 0u64 }
-    if wi == 1u64 {
-        let win: WindowInfo = find_window(opts.window_title) ?? return (SourceRect { monitor: 0u64, cx: 0i32, cy: 0i32, cw: 0i32, ch: 0i32 }, "no visible window matches \"${opts.window_title}\"")
-        // The window is captured as a crop of the monitor its centre sits on.
-        let mon_idx: u64 = 0u64
-        let wx: i64 = win.x + win.w / 2i64
-        let wy: i64 = win.y + win.h / 2i64
-        for i in 0..mons.len() {
-            let m: Monitor = mons[i]
-            if wx >= m.x && wx < m.x + m.w && wy >= m.y && wy < m.y + m.h {
-                mon_idx = m.index
-            }
+    if opts.source == "window" {
+        if opts.window_title.len() == 0u64 {
+            return (SourceRect { monitor: 0u64, cx: 0i32, cy: 0i32, cw: 0i32, ch: 0i32 }, "select a window or type a title to record")
         }
+        let win: WindowInfo = pick_window(list_windows(), opts.window_title) ?? return (SourceRect { monitor: 0u64, cx: 0i32, cy: 0i32, cw: 0i32, ch: 0i32 }, "no visible window matches \"${opts.window_title}\" (minimized windows are skipped)")
+        let mon_idx: u64 = monitor_for_window(mons, win.x, win.y, win.w, win.h)
         let m: Monitor = mons[mon_idx]
-        let cx: i64 = win.x
-        let cy: i64 = win.y
-        let cw: i64 = win.w
-        let ch: i64 = win.h
-        if cx < m.x { cw = cw - (m.x - cx); cx = m.x }
-        if cy < m.y { ch = ch - (m.y - cy); cy = m.y }
-        if cx + cw > m.x + m.w { cw = m.x + m.w - cx }
-        if cy + ch > m.y + m.h { ch = m.y + m.h - cy }
-        if cw < 16i64 || ch < 16i64 {
-            return (SourceRect { monitor: mon_idx, cx: 0i32, cy: 0i32, cw: 0i32, ch: 0i32 }, "window is outside the capturable desktop")
+        let crop: SourceRect = window_crop(win.x, win.y, win.w, win.h, m.x, m.y, m.w, m.h)
+        if crop.cw <= 0i32 || crop.ch <= 0i32 {
+            return (SourceRect { monitor: mon_idx, cx: 0i32, cy: 0i32, cw: 0i32, ch: 0i32 }, "the window \"${win.title}\" is outside the capturable desktop")
         }
-        return (SourceRect { monitor: mon_idx, cx: cx.to_i32(), cy: cy.to_i32(), cw: cw.to_i32(), ch: ch.to_i32() }, "")
+        return (SourceRect { monitor: mon_idx, cx: crop.cx, cy: crop.cy, cw: crop.cw, ch: crop.ch }, "")
     }
     let mi: u64 = opts.monitor
     if mi >= mons.len() { mi = 0u64 }
@@ -145,6 +161,7 @@ pub fn record_run(opts: CliArgs) -> RecordResult needs { CaptureHost, std.sys.Fs
     let start_ns: u64 = std.time.wall_ns().to_u64()
     let idx: u64 = 0u64
     let stop: bool = false
+    let stop_reason: str = ""
     let encode_failures: u64 = 0u64
     let buf: std.bytes.Bytes = capture_alloc(cap)
     while !stop {
@@ -159,6 +176,17 @@ pub fn record_run(opts: CliArgs) -> RecordResult needs { CaptureHost, std.sys.Fs
         }
         let sig: Option<std.sys.Signal> = std.sys.Signals.try_recv(watcher) ?? .None
         if sig is .Some { stop = true }
+        if opts.source == "window" {
+            let ws: WindowState = window_state(opts.window_title)
+            if ws is .Minimized {
+                stop_reason = "the window was minimized"
+                stop = true
+            } else if ws is .Missing {
+                stop_reason = "the window was closed"
+                stop = true
+            }
+        }
+        if stop && stop_reason != "" { break }
         let got: bool = capture_grab_into(mut cap, mut buf)
         if !cap.open {
             // Duplication lost: re-open once and carry on with the next tick.
@@ -196,5 +224,8 @@ pub fn record_run(opts: CliArgs) -> RecordResult needs { CaptureHost, std.sys.Fs
     let bytes: Vec<u8> = recorder_build(rec)
     let size: u64 = bytes.len()
     std.sys.Fs.write(out_path, bytes) ?? return RecordResult { ok: false, out: out_path, frames: count, bytes: 0u64, elapsed_ms, error: "could not write ${out_path}" }
+    if stop_reason != "" {
+        return RecordResult { ok: false, out: out_path, frames: count, bytes: size, elapsed_ms, error: "${stop_reason} - stopped after ${count} frames and saved ${out_path}" }
+    }
     RecordResult { ok: true, out: out_path, frames: count, bytes: size, elapsed_ms, error: "" }
 }

@@ -1,6 +1,6 @@
 # BloodCam gap analysis
 
-What v0.1.0 ships, what the Blood 0.0.25 toolchain could not reach, and how each blocked
+What BloodCam ships today, what the Blood 0.0.25 toolchain could not reach, and how each blocked
 piece would be built. Every item lists the exact blocker, the fallback that ships instead,
 and the design for the real thing.
 
@@ -37,23 +37,36 @@ executable) rather than trying to reach COM from Blood:
 Alternative that removes the shim: expose `IAudioClient`-shaped COM calls through `gpu`-style
 Blood bindings upstream so `extern service` can declare the vtable slices directly.
 
-### 2. Windows Graphics Capture (WGC) — BLOCKED (window capture is a crop)
+### 2. Windows Graphics Capture (WGC) — BLOCKED (window capture is a monitor crop)
 
 **Blocker.** WGC is WinRT (`Windows.Graphics.Capture.GraphicsCaptureItem`,
 `Direct3D11CaptureFramePool`, `GraphicsCaptureSession`). The toolchain's import set covers
 `d3d12`, `dxgi`, `dwrite`, `dcomp`, `dwmapi`, `imm32`, `ole32`, `oleaut32`, `dxguid`, `user32`
 and `gdi32`; there is no `windowsapp.lib` and no WinRT activation (`RoGetActivationFactory` is
-not wired), so neither Blood nor the C shim can create a capture item today.
+not wired), so neither Blood nor the C shim can create a capture item today. The WinRT
+interfaces would also have to be driven through their vtable slots, which the current
+`extern service` FFI cannot address.
 
-**Fallback shipped.** `--source window --window-title <text>` resolves the window rect from
-`EnumWindows`/`GetWindowRect` and captures that rectangle from its monitor (Desktop
-Duplication crop, GDI `BitBlt` fallback). It records whatever is on top of that rectangle.
+**Fallback shipped (window mode, complete).** `bloodcam_window_count` / `bloodcam_window_info`
+enumerate visible, un-owned, non-minimized top-level windows with a title; their rectangles
+are the visible frame (`DwmGetWindowAttribute` `DWMWA_EXTENDED_FRAME_BOUNDS`, falling back to
+`GetWindowRect`), so the DWM resize shadow is excluded. `bloodcam_window_probe(query, len)`
+re-resolves a title substring (case-insensitive, length-based, no NUL assumption) and reports
+found / missing / minimized, which the recorder polls each tick to stop with a clear message
+when the window closes or minimizes. The window is recorded as a rectangle crop of the monitor
+that holds its centre: the crop is clamped to the monitor edges (`window_crop`), opened
+through the same duplication/GDI path as screen mode.
+
+Documented limits of the crop: it records what is drawn in that rectangle (anything on top
+included), and it does not follow the window afterwards — a window that moves or resizes keeps
+the crop chosen when the recording started.
 
 **Design for v0.3.** Add `windowsapp.lib` and `RoGetActivationFactory` to the FFI link set, then
 implement `bloodcam_wgc_open(hwnd)` in the shim: create a `GraphicsCaptureItem` for the HWND,
 a `Direct3D11CaptureFramePool` on the existing D3D11 device, `StartCapture()`, and hand each
-frame to the same RGBA8 staging copy the duplication path already uses. Input: an HWND, which
-`bloodcam_window_info` already resolves by index.
+frame to the same RGBA8 staging copy the duplication path already uses. `bloodcam_window_probe`
+already resolves the HWND, and the Blood-side `resolve_source` would only swap the crop for a
+WGC surface.
 
 ### 3. FFmpeg FFI (H.264 + AAC → MP4) — BLOCKED (MJPEG/AVI ships instead)
 

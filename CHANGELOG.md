@@ -4,6 +4,37 @@ All notable changes to BloodCam are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-12-28
+
+Window mode works end to end.
+
+### Fixed
+
+- **Window mode could not record.** An empty window-title field made the recorder search for
+  the empty string and report "no visible window matches" — most titles were also lost when
+  the C title buffer was cut mid-UTF-8. Window titles now decode lossily from a 512-byte
+  buffer, an empty selection is refused with "select a window or type a title", and the
+  selected title is shown in the controls and in the status line.
+- **Window list and picker.** The GUI now enumerates every visible top-level window (hidden,
+  owned and minimized windows skipped) into a scrollable list; click one to select it, or type
+  a substring to match the first window whose title contains it (case-insensitive). A
+  *Refresh list* button re-enumerates on demand.
+- **Captured window geometry.** Windows are reported by their visible frame
+  (`DwmGetWindowAttribute` / `DWMWA_EXTENDED_FRAME_BOUNDS`, falling back to `GetWindowRect`),
+  so the resize shadow is no longer part of the crop, and the crop is clamped to the monitor
+  that holds the window.
+- **Closed or minimized windows** now stop the recording with a clear message ("the window
+  was closed" / "the window was minimized"), saving the frames captured so far instead of
+  writing a black tail.
+- **State carry-over.** Switching the source (or starting a new recording) resets the frame
+  counter, timer and output path, so an idle window no longer shows the previous session's
+  frame count.
+
+### Added
+
+- VM tests for window-list filtering, title substring matching, window-rect crop and monitor
+  selection, picker labels, and the source-switch reset (21 tests total).
+
 ## [0.1.0] - 2026-12-28
 
 First public build of BloodCam: a native Windows screen recorder written in Blood.
