@@ -5,21 +5,21 @@ OBS Studio, and no OBS code, assets, names or logos are used in this repository.
 figures are only listed where they can be checked; no OBS number below was measured here
 because OBS Studio is not installed on the benchmark machine.
 
-| | BloodCam 0.1.1 | OBS Studio |
+| | BloodCam 0.1.2 | OBS Studio |
 |---|---|---|
 | What it is | Screen and window recorder with a CLI and a small GUI | Live production and streaming suite |
 | Licence | MIT | GPL-2.0 (per the OBS Studio repository `COPYING`) |
 | Platforms | Windows 10/11 x64 | Windows, macOS, Linux |
 | Language and runtime | Blood (with one C shim for Win32/DXGI/DWM), no runtime to install | C/C++ (Qt, libobs, FFmpeg) |
-| Distribution | Single `bloodcam.exe`, 1.9 MB | Installer or package per platform |
+| Distribution | Single `bloodcam.exe`, 2.0 MB | Installer or package per platform |
 | Output format | MJPEG (4:2:0) in RIFF AVI with `idx1` | H.264/HEVC/AV1 with AAC/Opus in MP4/MKV/FLV/MOV, audio-only formats |
 | Streaming | None | RTMP, SRT, WHIP and service integrations |
 | Hardware encoding | None | NVENC, QSV, AMF, Apple VT and software encoders through FFmpeg |
 | Scenes, sources, filters, transitions | None — one source per recording | Full scene/source/filter/transition model |
-| Audio | None in v0.1.1 (WASAPI loopback is blocked in Blood 0.0.25) | WASAPI loopback, microphones, per-source filters, mixer |
+| Audio | None in v0.1.2 (WASAPI loopback is blocked in Blood 0.0.25) | WASAPI loopback, microphones, per-source filters, mixer |
 | Window capture | Monitor crop of the window's visible frame (DWM bounds) | Window capture (Windows Graphics Capture / BitBlt), game capture |
 | Plugins and scripting | None | Plugin API, Lua/Python scripting, WebSocket API |
-| Hotkeys, tray, preview | Not in v0.1.1 | Yes |
+| Hotkeys, tray, preview | Not in v0.1.2 | Yes |
 | Measured footprint (this repo's benchmark machine) | 91.3 MB peak RAM at 1280×720 @ 30 fps; 35.4 % of one logical core | Not measured here |
 
 ## What BloodCam is good for

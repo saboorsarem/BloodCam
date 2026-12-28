@@ -1,0 +1,9 @@
+// BloodCam Windows icon resource.
+// Blood embeds its own VERSIONINFO resource from package.blood, so this file
+// only carries the application icon (RT_GROUP_ICON id 1).
+//
+// Regenerate bloodcam.res.lib with: python scripts/build_icon_res.py
+// The output is named .lib because Blood's package linker appends ".lib" to
+// every entry in `libs`; lld-link recognises resource files by content.
+
+1 ICON "bloodcam.ico"

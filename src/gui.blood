@@ -97,7 +97,7 @@ fn gui_rate_index(s: GuiState) -> u64 {
 
 pub fn gui_draw(s: GuiState, mut v: ui.View<GuiMsg>) {
     v.col("root", ui.Box { gap: 10.0, pad: ui.Insets.all(16.0) }) { mut v =>
-            v.label("BloodCam ${VERSION}")
+            v.label("BloodCam")
             v.label("Source")
             ui.kit.segments(mut v, "source", SOURCE_CHOICES, gui_source_index(s), 180.0, .Dark, |i| GuiMsg.PickSource(i))
             if s.source == "window" {
@@ -385,10 +385,11 @@ fn default_dir() -> str needs { std.sys.Env } {
 }
 
 /// Entry point for the windowed recorder.
-pub fn run_gui() -> u8 needs { ui.WindowHost, CaptureHost, std.sys.Fs, std.sys.Clock, std.sys.Env, ui.desktop.DesktopSys, ui.desktop.Host } {
+pub fn run_gui() -> u8 needs { ui.WindowHost, CaptureHost, std.sys.Fs, std.sys.Clock, std.sys.Env, ui.desktop.DesktopSys, ui.desktop.Host, WindowIcon } {
+    install_window_icon()
     let cfg: Settings = load_settings()
     let state: GuiState = gui_state_from_settings(cfg)
-    ui.app.run("BloodCam ${VERSION}", 560.0, 760.0, state, gui_draw, gui_on)
+    ui.app.run("BloodCam", 560.0, 760.0, state, gui_draw, gui_on)
 }
 
 fn settings_path() -> str needs { std.sys.Env } {

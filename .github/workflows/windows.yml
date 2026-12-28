@@ -77,7 +77,7 @@ jobs:
         run: |
           set -euo pipefail
           ./bloodcam.exe --version | tee version.txt
-          grep -q "BloodCam 0.1.1" version.txt
+          grep -q "BloodCam 0.1.2" version.txt
           ./bloodcam.exe --help | tee help.txt
           grep -q "bloodcam record" help.txt
           ./bloodcam.exe list-sources | tee sources.txt

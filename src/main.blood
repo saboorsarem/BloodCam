@@ -60,7 +60,7 @@ fn run(argv: Vec<str>) -> u8 needs { CaptureHost, std.sys.Fs, std.sys.Stdio, std
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, CaptureHost, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live } {
+    provide { std.sys.Host, CaptureHost, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, WindowIcon } {
         let args: Vec<str> = std.os.args()
         if args.len() == 0u64 {
             return run_gui()

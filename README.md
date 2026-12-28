@@ -13,7 +13,7 @@
 [![Blood 0.0.25](docs/assets/badges/blood.svg)](https://github.com/anomalyco/blood)
 [![Platform: Windows x64](docs/assets/badges/platform.svg)](#requirements)
 
-<img src="docs/screenshots/window-demo-poster.png" width="420" alt="BloodCam window mode: window picker, selection and live status">
+<img src="docs/screenshots/window-mode.png" width="560" alt="BloodCam in window mode with the visible-window picker">
 
 </div>
 
@@ -24,7 +24,7 @@ Blood cannot express (COM calls on a `ID3D11Device` and `IDXGIOutputDuplication`
 C shim compiled into the same executable. Output is MJPEG inside a RIFF AVI with a full `idx1`
 index.
 
-**Honest print:** BloodCam v0.1.1 records **video only** (WASAPI loopback is blocked in the
+**Honest print:** BloodCam v0.1.2 records **video only** (WASAPI loopback is blocked in the
 current Blood toolchain — see [GAP_ANALYSIS.md](GAP_ANALYSIS.md)) and writes **AVI**, not MP4.
 Windows Graphics Capture is blocked too, so window capture is a monitor crop of the window's
 visible frame. Everything else on this page is implemented and measured.
@@ -33,7 +33,7 @@ visible frame. Everything else on this page is implemented and measured.
 
 - **Native by construction** — Win32 + Direct3D 11/DXGI capture, DirectWrite UI through Blood's
   `ui` package, no browser engine, no runtime to install.
-- **Small** — one `bloodcam.exe`, 1.9 MB, with the CRT, the C shim and the Blood runtime inside.
+- **Small** — one `bloodcam.exe`, 2.0 MB, with the CRT, the C shim and the Blood runtime inside.
 - **Low RAM** — 91 MB peak while recording 1280×720 @ 30 fps for 10 s (see [Performance](#performance)).
 - **Pure Blood application logic** — capture loop, JPEG encode, AVI writer, CLI, settings and
   the GUI are `.blood` sources in [`src/`](src); the build links only what Windows ships.
@@ -54,7 +54,7 @@ visible frame. Everything else on this page is implemented and measured.
 | Asset | What it is |
 |---|---|
 | `bloodcam-windows-x86_64.zip` | Portable build: `bloodcam.exe`, README, LICENSE, CHANGELOG, `GAP_ANALYSIS.md`, a 5-second sample |
-| `bloodcam-v0.1.1.exe` | The same executable on its own |
+| `bloodcam-v0.1.2.exe` | The same executable on its own |
 | `SHA256SUMS.txt` | SHA-256 of both downloads |
 
 Verify before running:
@@ -83,7 +83,7 @@ wrote clip.avi (300 frames, 28800000 bytes, 10041 ms)
 wrote notepad.avi (150 frames, 12800000 bytes, 5012 ms)
 
 > bloodcam --version
-BloodCam 0.1.1
+BloodCam 0.1.2
 > bloodcam --help
 ```
 
@@ -109,9 +109,9 @@ Exit codes: `0` success, `1` capture/encode/IO failure, `2` usage error.
 
 ## Screenshots
 
-| Screen mode | Window mode |
-|---|---|
-| <img src="docs/screenshots/screen-mode.png" width="330" alt="BloodCam in screen mode while recording"> | <img src="docs/screenshots/window-mode.png" width="330" alt="BloodCam in window mode with the picker open"> |
+<img src="docs/screenshots/screen-mode.png" width="820" alt="BloodCam in screen mode: source, frame rate, bitrate and the Record button">
+
+<img src="docs/screenshots/window-mode.png" width="820" alt="BloodCam in window mode: the visible-window picker with a window selected">
 
 <img src="docs/screenshots/settings.png" width="560" alt="BloodCam settings.json">
 
@@ -122,23 +122,23 @@ Both clips were recorded by `bloodcam.exe` itself while its own window was being
 
 | Clip | What it shows |
 |---|---|
-| [**screen-mode.mp4**](docs/demo/screen-mode.mp4) (14 s) <br> [<img src="docs/screenshots/screen-demo-poster.png" width="220" alt="Screen mode demo">](docs/demo/screen-mode.mp4) | Screen source selected, Record pressed, live timer and frame counter, Stop, saved file. |
-| [**window-mode.mp4**](docs/demo/window-mode.mp4) (14 s) <br> [<img src="docs/screenshots/window-demo-poster.png" width="220" alt="Window mode demo">](docs/demo/window-mode.mp4) | Source switched to Window, the visible-window picker, a window selected, recording that window, Stop, saved file. |
+| [**screen-mode.mp4**](docs/demo/screen-mode.mp4) (14 s) | Screen source selected, Record pressed, live timer and frame counter, Stop, saved file. |
+| [**window-mode.mp4**](docs/demo/window-mode.mp4) (14 s) | Source switched to Window, the visible-window picker, a window selected, recording that window, Stop, saved file. |
 
 ### How BloodCam compares with OBS Studio
 
 Feature and footprint comparison only; no OBS code, logo or assets are used or copied.
 [Full comparison and sources](docs/demo/comparison.md).
 
-| | BloodCam 0.1.1 | OBS Studio |
+| | BloodCam 0.1.2 | OBS Studio |
 |---|---|---|
 | Scope | Screen and window recorder | Full production suite (scenes, sources, filters, transitions, streaming, recording, plugins) |
 | Platform | Windows x64 | Windows, macOS, Linux |
 | Implementation | Blood + one C shim, Win32 + D3D11/DXGI | C/C++ with Qt, libobs, FFmpeg |
 | Licence | MIT | GPL-2.0 |
-| Install size | 1.9 MB single executable | Installed OBS Studio is far larger (not measured here) |
+| Install size | 2.0 MB single executable | Installed OBS Studio is far larger (not measured here) |
 | Output | MJPEG in AVI | H.264/HEVC/AV1 + AAC in MP4/MKV/FLV, plus RTMP/SRT/WHIP streaming |
-| Audio | None in v0.1.1 (WASAPI loopback blocked) | WASAPI loopback, mic, filters, mixer |
+| Audio | None in v0.1.2 (WASAPI loopback blocked) | WASAPI loopback, mic, filters, mixer |
 | Pluggable / scripting | No | Yes |
 | Footprint, measured on the [benchmark machine](#performance) | 91–331 MB peak RAM, 35–55 % of one logical core | Not measured here (OBS Studio is not installed on that machine) |
 
@@ -150,7 +150,7 @@ Feature and footprint comparison only; no OBS code, logo or assets are used or c
   crop of the window's visible frame (`DwmGetWindowAttribute` / `DWMWA_EXTENDED_FRAME_BOUNDS`,
   `GetWindowRect` fallback, clamped to the monitor). A window that is closed or minimised
   stops the recording with a clear message and keeps the frames already captured.
-- **Audio** — **not in v0.1.1.** WASAPI loopback is BLOCKED (no COM bindings in Blood 0.0.25);
+- **Audio** — **not in v0.1.2.** WASAPI loopback is BLOCKED (no COM bindings in Blood 0.0.25);
   the design for it is in [GAP_ANALYSIS.md](GAP_ANALYSIS.md) §1. There is no silent audio
   track, so a recorded file never pretends to have sound.
 - **Output** — MJPEG (baseline 4:2:0, quality from the bitrate) in a RIFF AVI with `avih`,
@@ -268,7 +268,7 @@ block, and verifies TLS bounds on the linked executable.
 | `src/recorder.blood` | Recording loop: pacing, frame encode, file write |
 | `src/gui.blood` | `ui.app` window, window picker, settings persistence |
 | `src/*_tests.blood` | VM tests for every pure module |
-| `docs/demo/` | Demo clips, their posters and the OBS comparison |
+| `docs/demo/` | Demo clips and the OBS comparison |
 | `docs/bench/` | Benchmark method, raw result JSON and the chart |
 | `scripts/` | Toolchain driver, benchmark, demo recorder, badge and chart generators |
 

@@ -12,7 +12,7 @@ from a run of `scripts/benchmark.ps1` on the machine described below; nothing is
 | OS | Microsoft Windows 11 Pro for Workstations, 10.0.26200 |
 | Display | 1920×1200 laptop panel (one monitor) |
 | Toolchain | Blood 0.0.25 (`BLOOD_TOOLCHAIN=0.0.25`) |
-| Binary | `bloodcam.exe`, `BloodCam 0.1.1`, SHA-256 `0093f7f0452ea38c429f9cccda21b9d768dc211d5ddfd3f3fc7b42447bcc2d85` |
+| Binary | `bloodcam.exe` v0.1.1 (`BloodCam 0.1.1`), SHA-256 `0093f7f0452ea38c429f9cccda21b9d768dc211d5ddfd3f3fc7b42447bcc2d85`. v0.1.2 changes only the window title, the application icon and the docs, so the numbers apply to it as well. |
 | Encoder | pure-Blood MJPEG 4:2:0 (`image.jpeg_encode_420`), AVI container |
 | Capture path | GDI `BitBlt` fallback on this machine: Desktop Duplication returned blank frames in its session (see `GAP_ANALYSIS.md` §5), so each frame also goes through a CPU copy |
 

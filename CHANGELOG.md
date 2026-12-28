@@ -4,13 +4,28 @@ All notable changes to BloodCam are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.2] - 2026-12-28
 
-Repository polish, demo clips and reproducible benchmarks. No application code changed; the
-shipped version stays 0.1.1.
+Application icon, a version-free window title and updated README screenshots.
 
 ### Added
 
+- **Application icon** — the BloodCam logo is rasterized from `docs/assets/icon.svg` into a
+  multi-size `assets/icon/bloodcam.ico`, compiled to `assets/icon/bloodcam.res.lib`
+  (`scripts/build_icon_res.py`, needs `llvm-rc`) and linked into `bloodcam.exe` as
+  `RT_GROUP_ICON` 1. `src/window_icon.c` (`bloodcam_install_window_icon`) installs the big and
+  small icon on the app window at launch, so Explorer, the taskbar and the title bar show the
+  logo instead of the default Windows application icon.
+
+### Changed
+
+- **Window title** — the title bar and the in-app heading read `BloodCam`; the version is no
+  longer appended (`bloodcam --version` still prints `BloodCam 0.1.2`).
+
+### Docs
+
+- **Screenshots** — full-window captures of screen mode and window mode replace the old demo
+  poster, and the demo table links the clips directly. The two poster frames were removed.
 - **README rewrite** — hero with icon and badges (CI, release, downloads, MIT, Blood 0.0.25,
   platform), *Why BloodCam*, screenshots, demo clips, an OBS comparison table, quick start
   with checksum verification, features, a *How capture works* table, a measured performance
@@ -30,8 +45,8 @@ shipped version stays 0.1.1.
   (1280×720 and 1920×1200 at 30 and 60 fps).
 - **`scripts/repo_badges.py`** — renders the static and dynamic README badges to
   `docs/assets/badges/*.svg` so the README does not depend on third-party badge services.
-- **Screenshots** in `docs/screenshots/` — screen mode, window mode, the saved settings file
-  and poster frames for the two demo clips.
+- **Screenshots** in `docs/screenshots/` — screen mode, window mode and the saved settings
+  file.
 
 ### Notes
 

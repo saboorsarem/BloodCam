@@ -1,0 +1,9 @@
+namespace bloodcam
+
+extern service WindowIcon {
+    fn install() = "bloodcam_install_window_icon"
+}
+
+pub fn install_window_icon() needs { WindowIcon } {
+    WindowIcon.install()
+}

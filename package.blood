@@ -1,6 +1,6 @@
 Package {
     name: "bloodcam"
-    version: "0.1.1"
+    version: "0.1.2"
     entry: "bloodcam.main"
     toolchain: "0.0.25"
     src: "src"
@@ -21,12 +21,14 @@ Package {
             "bloodcam_capture_close",
             "bloodcam_window_count",
             "bloodcam_window_info",
-            "bloodcam_window_probe"
+            "bloodcam_window_probe",
+            "bloodcam_install_window_icon"
         ]
         windows: Link {
-            c_sources: ["src/capture_win.c"]
+            c_sources: ["src/capture_win.c", "src/window_icon.c"]
             c_flags: ["-DWIN32_LEAN_AND_MEAN", "-DUNICODE", "-D_UNICODE", "-DCOBJMACROS"]
-            libs: ["d3d11", "dxgi", "dwmapi", "user32", "gdi32", "ole32"]
+            lib_dirs: ["assets/icon"]
+            libs: ["d3d11", "dxgi", "dwmapi", "user32", "gdi32", "ole32", "bloodcam.res"]
         }
     }
 }
