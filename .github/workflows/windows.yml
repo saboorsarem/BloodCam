@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  BLOOD_VERSION: 0.0.25
+
+jobs:
+  windows:
+    name: Windows x64 (check, lint, test, native build, smoke)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Cache Blood toolchain
+        id: blood-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/AppData/Local/Programs/Blood
+          key: blood-${{ runner.os }}-${{ runner.arch }}-${{ env.BLOOD_VERSION }}
+
+      - name: Install Blood ${{ env.BLOOD_VERSION }}
+        if: steps.blood-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          for ($i = 1; $i -le 4; $i++) {
+            try {
+              Invoke-WebRequest -Uri "https://raw.githubusercontent.com/anomalyco/blood/v$env:BLOOD_VERSION/tools/install/install.ps1" -OutFile install.ps1 -ErrorAction Stop
+              break
+            } catch {
+              if ($i -eq 4) { throw }
+              Start-Sleep -Seconds 10
+            }
+          }
+          & ./install.ps1 -Version $env:BLOOD_VERSION
+
+      - name: Add Blood to PATH
+        shell: bash
+        run: echo "$LOCALAPPDATA/Programs/Blood/bin" >> "$GITHUB_PATH"
+
+      - name: Resolve packages and type-check
+        shell: bash
+        run: |
+          set -euo pipefail
+          blood --version
+          blood pkg lock
+          blood check
+
+      - name: Lint
+        shell: bash
+        run: blood lint src/
+
+      - name: Unit tests (VM engine)
+        shell: bash
+        run: blood test --engine vm --all-reaching
+
+      - name: Build native executable
+        shell: bash
+        run: python scripts/windows_toolchain.py build -o bloodcam.exe
+
+      - name: Smoke test the CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./bloodcam.exe --version | tee version.txt
+          grep -q "BloodCam 0.1.0" version.txt
+          ./bloodcam.exe --help | tee help.txt
+          grep -q "bloodcam record" help.txt
+          ./bloodcam.exe list-sources | tee sources.txt
+          grep -q "Monitors" sources.txt
+          set +e
+          ./bloodcam.exe record --fps 999
+          bad_fps_rc=$?
+          ./bloodcam.exe record --out out.mp4 --duration 1
+          bad_ext_rc=$?
+          ./bloodcam.exe frobnicate
+          bad_cmd_rc=$?
+          set -e
+          test "$bad_fps_rc" -eq 2
+          test "$bad_ext_rc" -eq 1
+          test "$bad_cmd_rc" -eq 2
+
+      - name: Upload Windows executable
+        uses: actions/upload-artifact@v7
+        with:
+          name: bloodcam-windows-x86_64
+          path: bloodcam.exe
+          if-no-files-found: error
+          retention-days: 14

@@ -1,0 +1,570 @@
+namespace bloodcam
+
+pub const VERSION: str = "0.1.0"
+pub const APP_NAME: str = "BloodCam"
+
+pub struct Settings {
+    pub source: str = "screen"
+    pub fps: u64 = 30
+    pub bitrate_kbps: u64 = 6000
+    pub out_dir: str = ""
+    pub window_title: str = ""
+    pub width: u32 = 1280
+    pub height: u32 = 720
+    pub monitor: u64 = 0
+}
+
+pub fn settings_default() -> Settings {
+    Settings { source: "screen", fps: 30u64, bitrate_kbps: 6000u64, out_dir: "", window_title: "", width: 1280u32, height: 720u32, monitor: 0u64 }
+}
+
+pub fn settings_valid(s: Settings) -> bool {
+    let src_ok: bool = s.source == "screen" || s.source == "window"
+    let fps_ok: bool = s.fps >= 1u64 && s.fps <= 120u64
+    let br_ok: bool = s.bitrate_kbps >= 500u64 && s.bitrate_kbps <= 50000u64
+    let size_ok: bool = s.width >= 64u32 && s.width <= 7680u32 && s.height >= 64u32 && s.height <= 4320u32
+    src_ok && fps_ok && br_ok && size_ok
+}
+
+// --- bitrate math ---------------------------------------------------------------
+
+/// MJPEG quality that approximates the requested H.264 bitrate for a 720p-ish frame.
+pub fn bitrate_to_quality(kbps: u64) -> u32 {
+    let q: u64 = 50u64 + (kbps / 200u64)
+    if q < 50u64 { return 50u32 }
+    if q > 95u64 { return 95u32 }
+    q.to_u32()
+}
+
+pub fn frame_interval_us(fps: u64) -> u64 {
+    if fps == 0u64 { return 33333u64 }
+    (1000000u64 + (fps / 2u64)) / fps
+}
+
+pub fn frames_for_duration(fps: u64, duration_ms: u64) -> u64 {
+    if fps == 0u64 { return 0u64 }
+    let n: u64 = (fps * duration_ms + 999u64) / 1000u64
+    n
+}
+
+pub fn expected_bytes(bitrate_kbps: u64, duration_ms: u64) -> u64 {
+    (bitrate_kbps * duration_ms) / 8u64
+}
+
+pub fn format_kbps(kbps: u64) -> str {
+    "${kbps} kbps"
+}
+
+pub fn format_duration(ms: u64) -> str {
+    let total_s: u64 = ms / 1000u64
+    let m: u64 = total_s / 60u64
+    let s: u64 = total_s % 60u64
+    let mm: str = if m < 10u64 { "0${m}" } else { "${m}" }
+    let ss: str = if s < 10u64 { "0${s}" } else { "${s}" }
+    "${mm}:${ss}"
+}
+
+// --- file naming ----------------------------------------------------------------
+
+priv fn pad2(v: u64) -> str {
+    if v < 10u64 { "0${v}" } else { "${v}" }
+}
+
+priv fn pad4(v: u64) -> str {
+    if v < 1000u64 { "000${v}" } else { "${v}" }
+}
+
+pub fn file_stamp_from_unix_ms(ms: u64) -> str {
+    let secs: u64 = ms / 1000u64
+    let days: u64 = secs / 86400u64
+    let rem: u64 = secs % 86400u64
+    let hh: u64 = rem / 3600u64
+    let mi: u64 = (rem % 3600u64) / 60u64
+    let ss: u64 = rem % 60u64
+    // Civil date from days since 1970-01-01 (Hinnant's algorithm, unsigned for dates >= epoch).
+    let z: u64 = days + 719468u64
+    let era: u64 = z / 146097u64
+    let doe: u64 = z - era * 146097u64
+    let yoe: u64 = (doe - doe / 1460u64 + doe / 36524u64 - doe / 146096u64) / 365u64
+    let y: u64 = yoe + era * 400u64
+    let doy: u64 = doe - (365u64 * yoe + yoe / 4u64 - yoe / 100u64)
+    let mp: u64 = (5u64 * doy + 2u64) / 153u64
+    let d: u64 = doy - (153u64 * mp + 2u64) / 5u64 + 1u64
+    let m: u64 = if mp < 10u64 { mp + 3u64 } else { mp - 9u64 }
+    let year: u64 = if m <= 2u64 { y + 1u64 } else { y }
+    "${pad4(year)}${pad2(m)}${pad2(d)}-${pad2(hh)}${pad2(mi)}${pad2(ss)}"
+}
+
+pub fn default_file_name(unix_ms: u64, ext: str) -> str {
+    "bloodcam-${file_stamp_from_unix_ms(unix_ms)}.${ext}"
+}
+
+pub fn unique_file_name(unix_ms: u64, ext: str, taken: bool) -> str {
+    if taken {
+        return "bloodcam-${file_stamp_from_unix_ms(unix_ms)}-2.${ext}"
+    }
+    default_file_name(unix_ms, ext)
+}
+
+pub fn file_ext_lower(path: str) -> str {
+    let n: u64 = path.len()
+    let dot: u64 = n
+    let i: u64 = n
+    while i > 0u64 {
+        i = i - 1u64
+        let b: u8 = path.byte(i)
+        if b == 46u8 {
+            dot = i
+            break
+        }
+        if b == 92u8 || b == 47u8 {
+            break
+        }
+    }
+    if dot >= n { return "" }
+    std.text.lower(path[dot + 1u64..n].clone())
+}
+
+pub fn dir_of(path: str) -> str {
+    let n: u64 = path.len()
+    let i: u64 = n
+    while i > 0u64 {
+        i = i - 1u64
+        let b: u8 = path.byte(i)
+        if b == 92u8 || b == 47u8 {
+            return path[0..i].clone()
+        }
+    }
+    ""
+}
+
+// --- settings JSON --------------------------------------------------------------
+
+pub fn json_escape(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        if b == 34u8 {
+            out.push_str("\\\"")
+        } else if b == 92u8 {
+            out.push_str("\\\\")
+        } else if b == 10u8 {
+            out.push_str("\\n")
+        } else if b == 13u8 {
+            out.push_str("\\r")
+        } else if b == 9u8 {
+            out.push_str("\\t")
+        } else if b < 32u8 {
+            out.push_str(" ")
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+pub fn settings_to_json(s: Settings) -> str {
+    let out: str = "{\n"
+    out.push("  \"source\": \"${json_escape(s.source)}\",\n")
+    out.push("  \"fps\": ${s.fps},\n")
+    out.push("  \"bitrate_kbps\": ${s.bitrate_kbps},\n")
+    out.push("  \"width\": ${s.width},\n")
+    out.push("  \"height\": ${s.height},\n")
+    out.push("  \"monitor\": ${s.monitor},\n")
+    out.push("  \"window_title\": \"${json_escape(s.window_title)}\",\n")
+    out.push("  \"out_dir\": \"${json_escape(s.out_dir)}\"\n")
+    out.push("}\n")
+    out
+}
+
+priv fn skip_ws(text: str, at0: u64) -> u64 {
+    let at: u64 = at0
+    while at < text.len() {
+        let b: u8 = text.byte(at)
+        if b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 {
+            at = at + 1u64
+        } else {
+            break
+        }
+    }
+    at
+}
+
+/// Reads the string value for `key` from a flat JSON object. Returns the decoded
+/// string (escapes handled) or an empty string when the key is absent.
+priv fn json_str_value(text: str, key: str) -> str {
+    let pat: str = "\"${key}\""
+    let pat_len: u64 = pat.len()
+    let i: u64 = 0u64
+    while i + pat_len <= text.len() {
+        if text[i..i + pat_len] == pat {
+            let at: u64 = skip_ws(text, i + pat_len)
+            if at < text.len() && text.byte(at) == 58u8 {
+                at = skip_ws(text, at + 1u64)
+                if at < text.len() && text.byte(at) == 34u8 {
+                    at = at + 1u64
+                    let out = std.bytes.Bytes.new()
+                    while at < text.len() {
+                        let b: u8 = text.byte(at)
+                        at = at + 1u64
+                        if b == 92u8 && at < text.len() {
+                            let e: u8 = text.byte(at)
+                            at = at + 1u64
+                            if e == 110u8 {
+                                out.push_byte(10u8)
+                            } else if e == 114u8 {
+                                out.push_byte(13u8)
+                            } else if e == 116u8 {
+                                out.push_byte(9u8)
+                            } else {
+                                out.push_byte(e)
+                            }
+                        } else if b == 34u8 {
+                            return out.to_str() ?? ""
+                        } else {
+                            out.push_byte(b)
+                        }
+                    }
+                    return out.to_str() ?? ""
+                }
+            }
+        }
+        i = i + 1u64
+    }
+    ""
+}
+
+pub fn parse_dec_u64(s: str) -> Option<u64> {
+    if s.len() == 0u64 { return .None }
+    let v: u64 = 0u64
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        if b < 48u8 || b > 57u8 { return .None }
+        if v > 1844674407370955161u64 { return .None }
+        v = v * 10u64 + (b - 48u8).to_u64()
+    }
+    .Some(v)
+}
+
+priv fn json_u64_value(text: str, key: str, fallback: u64) -> u64 {
+    let pat: str = "\"${key}\""
+    let pat_len: u64 = pat.len()
+    let i: u64 = 0u64
+    while i + pat_len <= text.len() {
+        if text[i..i + pat_len] == pat {
+            let at: u64 = skip_ws(text, i + pat_len)
+            if at < text.len() && text.byte(at) == 58u8 {
+                at = skip_ws(text, at + 1u64)
+                let end: u64 = at
+                while end < text.len() {
+                    let b: u8 = text.byte(end)
+                    if b < 48u8 || b > 57u8 { break }
+                    end = end + 1u64
+                }
+                if end > at {
+                    return parse_dec_u64(text[at..end]) ?? fallback
+                }
+            }
+        }
+        i = i + 1u64
+    }
+    fallback
+}
+
+pub fn settings_from_json(text: str) -> Settings {
+    let d: Settings = settings_default()
+    let src: str = json_str_value(text, "source")
+    let source: str = if src == "window" { "window" } else { "screen" }
+    let fps: u64 = json_u64_value(text, "fps", d.fps)
+    let br: u64 = json_u64_value(text, "bitrate_kbps", d.bitrate_kbps)
+    let w: u64 = json_u64_value(text, "width", d.width.to_u64())
+    let h: u64 = json_u64_value(text, "height", d.height.to_u64())
+    let mon: u64 = json_u64_value(text, "monitor", d.monitor)
+    let title: str = json_str_value(text, "window_title")
+    let out_dir: str = json_str_value(text, "out_dir")
+    let candidate: Settings = Settings {
+        source,
+        fps: if fps >= 1u64 && fps <= 120u64 { fps } else { d.fps },
+        bitrate_kbps: if br >= 500u64 && br <= 50000u64 { br } else { d.bitrate_kbps },
+        out_dir,
+        window_title: title,
+        width: if w >= 64u64 && w <= 7680u64 { w.to_u32() } else { d.width },
+        height: if h >= 64u64 && h <= 4320u64 { h.to_u32() } else { d.height },
+        monitor: if mon <= 15u64 { mon } else { 0u64 }
+    }
+    candidate
+}
+
+// --- CLI ------------------------------------------------------------------------
+
+@derive(Copy)
+pub enum CmdKind { Help, Version, ListSources, Record, Unknown }
+
+pub struct CliArgs {
+    pub kind: CmdKind = .Help
+    pub source: str = "screen"
+    pub window_title: str = ""
+    pub out: str = ""
+    pub fps: u64 = 30
+    pub bitrate_kbps: u64 = 6000
+    pub duration_ms: u64 = 0
+    pub width: u32 = 1280
+    pub height: u32 = 720
+    pub monitor: u64 = 0
+    pub quiet: bool = false
+    pub error: str = ""
+}
+
+pub fn usage_text() -> str {
+    let s: str = ""
+    s.push("BloodCam ${VERSION} - native Windows screen recorder\n\n")
+    s.push("USAGE\n")
+    s.push("  bloodcam record [options]      Record the screen or a window\n")
+    s.push("  bloodcam list-sources          List monitors and top-level windows\n")
+    s.push("  bloodcam --version             Print the version\n")
+    s.push("  bloodcam --help                Print this help\n\n")
+    s.push("RECORD OPTIONS\n")
+    s.push("  --out <file>                   Output file (default: Videos\\bloodcam-<stamp>.avi)\n")
+    s.push("  --source screen|window         Capture source (default: screen)\n")
+    s.push("  --window-title <text>          Window title (or part of it) for --source window\n")
+    s.push("  --fps <n>                      Frames per second (default: 30)\n")
+    s.push("  --bitrate <n>k                 Target bitrate, 4000k/6000k/8000k (default: 6000k)\n")
+    s.push("  --duration <n>                 Stop after n seconds (default: until Ctrl+C)\n")
+    s.push("  --size <w>x<h>                 Capture size (default: 1280x720)\n")
+    s.push("  --monitor <n>                  Monitor index from list-sources (default: 0)\n")
+    s.push("  --quiet                        Do not print per-frame progress\n")
+    s.push("  --no-ui                        Do not open the window (always on for record)\n")
+    s
+}
+
+/// Parses a bitrate token such as "6000", "6000k" or "6000K" into kbps.
+pub fn parse_bitrate_kbps(token: str) -> Option<u64> {
+    let n: u64 = token.len()
+    if n == 0u64 { return .None }
+    let last: u8 = token.byte(n - 1u64)
+    let body: str = if last == 107u8 || last == 75u8 { token[0..n - 1u64] } else { token }
+    let v: u64 = parse_dec_u64(body) ?? return .None
+    if v < 500u64 || v > 50000u64 { return .None }
+    .Some(v)
+}
+
+/// Parses a duration token in seconds ("10", "10s", "2.5") into milliseconds.
+pub fn parse_duration_ms(token: str) -> Option<u64> {
+    let n: u64 = token.len()
+    if n == 0u64 { return .None }
+    let last: u8 = token.byte(n - 1u64)
+    let body: str = if last == 115u8 || last == 83u8 { token[0..n - 1u64] } else { token }
+    let dot: u64 = body.len()
+    let i: u64 = 0u64
+    while i < body.len() {
+        let b: u8 = body.byte(i)
+        if b == 46u8 {
+            dot = i
+            break
+        }
+        i = i + 1u64
+    }
+    if dot == body.len() {
+        let whole: u64 = parse_dec_u64(body) ?? return .None
+        return .Some(whole * 1000u64)
+    }
+    let whole_part: str = body[0..dot]
+    let frac_part: str = body[dot + 1u64..body.len()]
+    let whole: u64 = if whole_part.len() == 0u64 { 0u64 } else { parse_dec_u64(whole_part) ?? return .None }
+    if frac_part.len() == 0u64 || frac_part.len() > 3u64 { return .None }
+    let frac: u64 = parse_dec_u64(frac_part) ?? return .None
+    let scale: u64 = if frac_part.len() == 1u64 { 100u64 } else if frac_part.len() == 2u64 { 10u64 } else { 1u64 }
+    .Some(whole * 1000u64 + frac * scale)
+}
+
+@derive(Copy)
+pub struct Size {
+    pub w: u32 = 0
+    pub h: u32 = 0
+}
+
+pub fn parse_size(text: str) -> Option<Size> {
+    let n: u64 = text.len()
+    let x: u64 = n
+    let i: u64 = 0u64
+    while i < n {
+        if text.byte(i) == 120u8 || text.byte(i) == 88u8 {
+            x = i
+            break
+        }
+        i = i + 1u64
+    }
+    if x >= n { return .None }
+    let w: u64 = parse_dec_u64(text[0..x]) ?? return .None
+    let h: u64 = parse_dec_u64(text[x + 1u64..n]) ?? return .None
+    if w < 64u64 || w > 7680u64 || h < 64u64 || h > 4320u64 { return .None }
+    .Some(Size { w: w.to_u32(), h: h.to_u32() })
+}
+
+pub fn parse_cli(args: Vec<str>) -> CliArgs {
+    let c: CliArgs = CliArgs { kind: .Help }
+    if args.len() == 0u64 {
+        c.kind = .Help
+        return c
+    }
+    let head: str = args[0]
+    if head == "--version" || head == "-v" || head == "version" {
+        c.kind = .Version
+        return c
+    }
+    if head == "--help" || head == "-h" || head == "help" {
+        c.kind = .Help
+        return c
+    }
+    if head == "list-sources" || head == "list_sources" {
+        c.kind = .ListSources
+        return c
+    }
+    if head != "record" {
+        c.kind = .Unknown
+        c.error = "unknown command: ${head}"
+        return c
+    }
+    c.kind = .Record
+    let i: u64 = 1u64
+    while i < args.len() {
+        let a: str = args[i]
+        let val: str = ""
+        let has_val: bool = false
+        let key: str = a
+        // support --key=value
+        let eq: u64 = a.len()
+        for j in 0..a.len() {
+            if a.byte(j) == 61u8 {
+                eq = j
+                break
+            }
+        }
+        if eq < a.len() {
+            key = a[0..eq]
+            val = a[eq + 1u64..a.len()]
+            has_val = true
+        }
+        if key == "--out" || key == "-o" {
+            if !has_val {
+                if i + 1u64 >= args.len() {
+                    c.error = "--out needs a path"
+                    return c
+                }
+                i = i + 1u64
+                val = args[i]
+            }
+            c.out = val.clone()
+        } else if key == "--source" {
+            if !has_val {
+                if i + 1u64 >= args.len() {
+                    c.error = "--source needs screen or window"
+                    return c
+                }
+                i = i + 1u64
+                val = args[i]
+            }
+            if val != "screen" && val != "window" {
+                c.error = "--source must be screen or window"
+                return c
+            }
+            c.source = val.clone()
+        } else if key == "--window-title" {
+            if !has_val {
+                if i + 1u64 >= args.len() {
+                    c.error = "--window-title needs text"
+                    return c
+                }
+                i = i + 1u64
+                val = args[i]
+            }
+            c.window_title = val.clone()
+        } else if key == "--fps" {
+            if !has_val {
+                if i + 1u64 >= args.len() {
+                    c.error = "--fps needs a number"
+                    return c
+                }
+                i = i + 1u64
+                val = args[i]
+            }
+            let n: u64 = parse_dec_u64(val) ?? return bad_cli(move c, "--fps must be 1-120")
+            if n < 1u64 || n > 120u64 {
+                c.error = "--fps must be 1-120"
+                return c
+            }
+            c.fps = n
+        } else if key == "--bitrate" || key == "-b" {
+            if !has_val {
+                if i + 1u64 >= args.len() {
+                    c.error = "--bitrate needs a number"
+                    return c
+                }
+                i = i + 1u64
+                val = args[i]
+            }
+            let k: u64 = parse_bitrate_kbps(val) ?? return bad_cli(move c, "--bitrate must be 500k-50000k")
+            c.bitrate_kbps = k
+        } else if key == "--duration" || key == "-d" {
+            if !has_val {
+                if i + 1u64 >= args.len() {
+                    c.error = "--duration needs seconds"
+                    return c
+                }
+                i = i + 1u64
+                val = args[i]
+            }
+            let ms: u64 = parse_duration_ms(val) ?? return bad_cli(move c, "--duration must be seconds")
+            c.duration_ms = ms
+        } else if key == "--size" {
+            if !has_val {
+                if i + 1u64 >= args.len() {
+                    c.error = "--size needs WxH"
+                    return c
+                }
+                i = i + 1u64
+                val = args[i]
+            }
+            let sz: Size = parse_size(val) ?? return bad_cli(move c, "--size must be WxH")
+            c.width = sz.w
+            c.height = sz.h
+        } else if key == "--monitor" {
+            if !has_val {
+                if i + 1u64 >= args.len() {
+                    c.error = "--monitor needs an index"
+                    return c
+                }
+                i = i + 1u64
+                val = args[i]
+            }
+            let m: u64 = parse_dec_u64(val) ?? return bad_cli(move c, "--monitor must be a number")
+            c.monitor = m
+        } else if key == "--quiet" || key == "-q" {
+            c.quiet = true
+        } else if key == "--no-ui" {
+            // accepted, UI is never opened for record
+        } else {
+            c.error = "unknown option: ${key}"
+            return c
+        }
+        i = i + 1u64
+    }
+    c
+}
+
+priv fn bad_cli(move c: CliArgs, msg: str) -> CliArgs {
+    c.error = msg.clone()
+    c
+}
+
+// --- error codes ----------------------------------------------------------------
+
+/// Process exit codes: 0 ok, 1 capture, 2 usage, 3 encode, 4 io.
+pub fn exit_code_name(code: u8) -> str {
+    if code == 0u8 { return "ok" }
+    if code == 1u8 { return "capture" }
+    if code == 2u8 { return "usage" }
+    if code == 3u8 { return "encode" }
+    if code == 4u8 { return "io" }
+    "unknown"
+}

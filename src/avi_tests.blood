@@ -1,0 +1,95 @@
+namespace bloodcam
+
+priv fn tag_at(b: Vec<u8>, at: u64) -> str {
+    std.bytes.to_str(b.view_range(at, at + 4u64)) ?? ""
+}
+
+priv fn u32_at(b: Vec<u8>, at: u64) -> u32 {
+    std.bytes.load_u32_le(b.view_range(at, at + 4u64), 0u64)
+}
+
+test "avi builder writes a valid riff shell" {
+    let w: AviWriter = avi_new(640u32, 360u32, 30u64)
+    let one: Vec<u8> = [1u8, 1, 1, 1, 1, 1, 1, 1]
+    avi_push(mut w, one.clone())
+    avi_push(mut w, [1u8, 2, 3])
+    assert avi_frame_count(w) == 2u64
+    let out: Vec<u8> = avi_build(w)
+    assert tag_at(out, 0u64) == "RIFF"
+    assert tag_at(out, 8u64) == "AVI "
+    assert u32_at(out, 4u64).to_u64() + 8u64 == out.len()
+    assert tag_at(out, 12u64) == "LIST"
+    assert tag_at(out, 20u64) == "hdrl"
+    assert tag_at(out, 24u64) == "avih"
+    assert u32_at(out, 32u64) == 33333u32
+    assert u32_at(out, 48u64) == 2u32
+    assert u32_at(out, 64u64) == 640u32
+    assert u32_at(out, 68u64) == 360u32
+    assert tag_at(out, 88u64) == "LIST"
+    assert tag_at(out, 96u64) == "strl"
+    assert tag_at(out, 100u64) == "strh"
+    assert tag_at(out, 108u64) == "vids"
+    assert tag_at(out, 112u64) == "MJPG"
+    assert tag_at(out, 164u64) == "strf"
+    assert u32_at(out, 172u64) == 40u32
+}
+
+test "avi builder pads odd chunks and indexes every frame" {
+    let w: AviWriter = avi_new(64u32, 64u32, 30u64)
+    let f1: Vec<u8> = [9u8, 9, 9, 9, 9, 9, 9, 9, 9]
+    let f2: Vec<u8> = [7u8, 7, 7, 7]
+    avi_push(mut w, f1.clone())
+    avi_push(mut w, f2.clone())
+    let out: Vec<u8> = avi_build(w)
+    // 9-byte payload is padded to 10: chunk = 8 + 10; 4-byte payload: 8 + 4
+    let movi_at: u64 = 212u64
+    assert tag_at(out, movi_at) == "LIST"
+    assert tag_at(out, movi_at + 8u64) == "movi"
+    assert tag_at(out, movi_at + 12u64) == "00dc"
+    assert u32_at(out, movi_at + 16u64) == 9u32
+    assert tag_at(out, movi_at + 30u64) == "00dc"
+    assert u32_at(out, movi_at + 34u64) == 4u32
+    let idx_at: u64 = movi_at + 42u64
+    assert tag_at(out, idx_at) == "idx1"
+    assert u32_at(out, idx_at + 4u64) == 32u32
+    assert tag_at(out, idx_at + 8u64) == "00dc"
+    assert u32_at(out, idx_at + 12u64) == 0x10u32
+    assert u32_at(out, idx_at + 16u64) == 4u32
+    assert u32_at(out, idx_at + 20u64) == 9u32
+    assert tag_at(out, idx_at + 24u64) == "00dc"
+    assert u32_at(out, idx_at + 28u64) == 0x10u32
+    assert u32_at(out, idx_at + 32u64) == 22u32
+    assert u32_at(out, idx_at + 36u64) == 4u32
+}
+
+test "avi builder skips empty frames" {
+    let w: AviWriter = avi_new(64u32, 64u32, 30u64)
+    avi_push(mut w, [])
+    assert avi_frame_count(w) == 0u64
+    assert avi_is_empty(w)
+    let out: Vec<u8> = avi_build(w)
+    assert out.len() > 32u64
+    assert tag_at(out, 0u64) == "RIFF"
+}
+
+test "recorder encodes a solid frame and repeats it" {
+    let r: Recorder = recorder_new(64u32, 64u32, 30u64, 6000u64)
+    assert r.quality == 80u32
+    let px: Vec<u8> = []
+    px.resize_u8(64u64 * 64u64 * 4u64, 255u8)
+    assert recorder_add_frame(mut r, move px)
+    assert recorder_frame_count(r) == 1u64
+    assert recorder_repeat_frame(mut r)
+    assert recorder_frame_count(r) == 2u64
+    assert r.repeats == 1u64
+    let bytes: Vec<u8> = recorder_build(r)
+    assert tag_at(bytes, 0u64) == "RIFF"
+    assert bytes.len() > 200u64
+}
+
+test "recorder rejects a wrong-sized frame" {
+    let r: Recorder = recorder_new(64u32, 64u32, 30u64, 6000u64)
+    assert !recorder_add_frame(mut r, [1u8, 2, 3])
+    assert recorder_frame_count(r) == 0u64
+    assert !recorder_repeat_frame(mut r)
+}

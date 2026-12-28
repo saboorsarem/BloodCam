@@ -1,0 +1,333 @@
+namespace bloodcam
+
+const FPS_CHOICES: [str; 2] = ["30", "60"]
+const RATE_CHOICES: [str; 3] = ["4000", "6000", "8000"]
+const SOURCE_CHOICES: [str; 2] = ["Screen", "Window"]
+
+@derive(Copy, Eq)
+pub enum GuiMsg { PickSource(u64), PickFps(u64), PickRate(u64), Toggle, PauseToggle, Tick, OpenFolder, SaveSettings }
+
+pub struct GuiState {
+    pub source: str = "screen"
+    pub fps: u64 = 30
+    pub bitrate_kbps: u64 = 6000
+    pub out_dir: str = ""
+    pub window_title: str = ""
+    pub width: u32 = 1280
+    pub height: u32 = 720
+    pub monitor: u64 = 0
+    pub recording: bool = false
+    pub paused: bool = false
+    pub elapsed_ms: u64 = 0
+    pub accum_ms: u64 = 0
+    pub resume_ns: u64 = 0
+    pub frames: u64 = 0
+    pub status: str = "Ready"
+    pub out_path: str = ""
+    pub last_out: str = ""
+    pub cap: Capture = Capture { width: 0, height: 0, open: false }
+    pub rec: Recorder = Recorder { width: 0, height: 0, fps: 30, quality: 80, frames: 0, repeats: 0, last_jpeg: [], writer: AviWriter { width: 0, height: 0, fps: 30, frames: [] } }
+    pub buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    pub rect: SourceRect = SourceRect { monitor: 0, cx: 0, cy: 0, cw: 0, ch: 0 }
+    pub interval_ns: u64 = 33333333
+    pub pending_stop: bool = false
+}
+
+pub fn gui_state_from_settings(s: Settings) -> GuiState {
+    GuiState {
+        source: s.source.clone(),
+        fps: s.fps,
+        bitrate_kbps: s.bitrate_kbps,
+        out_dir: s.out_dir.clone(),
+        window_title: s.window_title.clone(),
+        width: s.width,
+        height: s.height,
+        monitor: s.monitor
+    }
+}
+
+pub fn gui_settings(s: GuiState) -> Settings {
+    Settings { source: s.source.clone(), fps: s.fps, bitrate_kbps: s.bitrate_kbps, out_dir: s.out_dir.clone(), window_title: s.window_title.clone(), width: s.width, height: s.height, monitor: s.monitor }
+}
+
+fn gui_source_index(s: GuiState) -> u64 {
+    if s.source == "window" { 1u64 } else { 0u64 }
+}
+
+fn gui_fps_index(s: GuiState) -> u64 {
+    if s.fps == 60u64 { 1u64 } else { 0u64 }
+}
+
+fn gui_rate_index(s: GuiState) -> u64 {
+    if s.bitrate_kbps == 4000u64 { return 0u64 }
+    if s.bitrate_kbps == 8000u64 { return 2u64 }
+    1u64
+}
+
+pub fn gui_draw(s: GuiState, mut v: ui.View<GuiMsg>) {
+    v.col("root", ui.Box { gap: 10.0, pad: ui.Insets.all(16.0) }) { mut v =>
+            v.label("BloodCam ${VERSION}")
+            v.label("Source")
+            ui.kit.segments(mut v, "source", SOURCE_CHOICES, gui_source_index(s), 180.0, .Dark, |i| GuiMsg.PickSource(i))
+            if s.source == "window" {
+                v.label("Window: ${if s.window_title == "" { "(first match by title)" } else { s.window_title }}")
+            } else {
+                v.label("Monitor ${s.monitor} - capture ${s.width}x${s.height} from the centre")
+            }
+            v.label("Frame rate")
+            ui.kit.segments(mut v, "fps", FPS_CHOICES, gui_fps_index(s), 120.0, .Dark, |i| GuiMsg.PickFps(i))
+            v.label("Bitrate")
+            ui.kit.segments(mut v, "rate", RATE_CHOICES, gui_rate_index(s), 220.0, .Dark, |i| GuiMsg.PickRate(i))
+            v.label("${format_kbps(s.bitrate_kbps)} target - about ${expected_bytes(s.bitrate_kbps, 60000u64) / 1000000u64} MB per minute - quality ${bitrate_to_quality(s.bitrate_kbps)}")
+            v.row("controls", ui.Box { gap: 8.0 }) { mut v =>
+                if s.recording {
+                    ui.kit.button(mut v, "stop", "Stop", ui.kit.ButtonStyle { kind: .Danger, size: .Lg }, .Dark, GuiMsg.Toggle)
+                    ui.kit.button(mut v, "pause", if s.paused { "Resume" } else { "Pause" }, ui.kit.ButtonStyle { kind: .Secondary, size: .Lg }, .Dark, GuiMsg.PauseToggle)
+                } else {
+                    ui.kit.button(mut v, "record", "Record", ui.kit.ButtonStyle { kind: .Primary, size: .Lg }, .Dark, GuiMsg.Toggle)
+                }
+                ui.kit.button(mut v, "open", "Open folder", ui.kit.ButtonStyle { kind: .Ghost }, .Dark, GuiMsg.OpenFolder)
+            }
+            let timer: str = if s.recording { format_duration(s.elapsed_ms) } else { "00:00" }
+            let state_line: str = if s.recording {
+                if s.paused { "Paused" } else { "Recording" }
+            } else {
+                "Idle"
+            }
+            v.label("${state_line}  ${timer}  ${s.frames} frames")
+            if s.out_path != "" {
+                v.label("File: ${s.out_path}")
+            }
+            v.label(s.status)
+    }
+}
+
+pub fn gui_on(mut s: GuiState, move msg: GuiMsg, mut cmds: ui.Cmds<GuiMsg>) needs { CaptureHost, std.sys.Fs, std.sys.Clock, std.sys.Env, ui.desktop.DesktopSys, ui.desktop.Host } {
+    match msg {
+        GuiMsg.PickSource(i) => {
+            if !s.recording {
+                s.source = if i == 1u64 { "window" } else { "screen" }
+            }
+        }
+        GuiMsg.PickFps(i) => {
+            if !s.recording {
+                s.fps = if i == 1u64 { 60u64 } else { 30u64 }
+            }
+        }
+        GuiMsg.PickRate(i) => {
+            if !s.recording {
+                s.bitrate_kbps = 4000u64 + i * 2000u64
+            }
+        }
+        GuiMsg.Toggle => {
+            if s.recording {
+                gui_stop(mut s)
+            } else {
+                let started: bool = gui_start(mut s)
+                if started {
+                    cmds.after(std.time.millis(1i64), GuiMsg.Tick)
+                }
+                return
+            }
+        }
+        GuiMsg.PauseToggle => {
+            if s.recording {
+                if s.paused {
+                    s.paused = false
+                    s.resume_ns = std.time.wall_ns().to_u64()
+                    s.status = "Recording"
+                    cmds.after(std.time.millis(1i64), GuiMsg.Tick)
+                    return
+                }
+                s.accum_ms = s.accum_ms + (std.time.wall_ns().to_u64() - s.resume_ns) / 1000000u64
+                s.paused = true
+                s.status = "Paused"
+            }
+        }
+        GuiMsg.Tick => {
+            if s.recording && !s.paused {
+                let now_ns: u64 = std.time.wall_ns().to_u64()
+                s.elapsed_ms = s.accum_ms + (now_ns - s.resume_ns) / 1000000u64
+                let got: bool = capture_grab_into(mut s.cap, mut s.buf)
+                if !s.cap.open {
+                    s.status = "Capture lost - stopping"
+                    gui_stop(mut s)
+                    return
+                }
+                if got {
+                    let px: Vec<u8> = std.bytes.Bytes.into_vec(move s.buf)
+                    s.buf = capture_alloc(s.cap)
+                    if recorder_add_frame(mut s.rec, move px) {
+                        s.frames = s.frames + 1u64
+                    } else {
+                        s.status = "Encode failed - stopping"
+                        gui_stop(mut s)
+                        return
+                    }
+                } else {
+                    let _ = recorder_repeat_frame(mut s.rec)
+                }
+                cmds.after(std.time.millis(1i64), GuiMsg.Tick)
+                return
+            }
+        }
+        GuiMsg.OpenFolder => {
+            let target: str = if s.out_dir != "" { s.out_dir.clone() } else { dir_of(s.out_path) }
+            if target != "" {
+                let opened: bool = try {
+                    ui.desktop.open_url("file:///${target}")?
+                    true
+                } catch {
+                    ui.desktop.Error.Unsupported => false
+                    ui.desktop.Error.InvalidUrl { .. } => false
+                    ui.desktop.Error.InvalidInput { .. } => false
+                    ui.desktop.Error.Failed { .. } => false
+                }
+                s.status = if opened { "Opened ${target}" } else { "Folder: ${target}" }
+            } else {
+                s.status = "Record once to learn the output folder"
+            }
+        }
+        GuiMsg.SaveSettings => {
+            let saved: bool = save_settings(gui_settings(s))
+            s.status = if saved { "Settings saved" } else { "Could not save settings" }
+        }
+    }
+}
+
+fn gui_start(mut s: GuiState) -> bool needs { CaptureHost, std.sys.Clock } {
+    let opts: CliArgs = CliArgs {
+        kind: .Record,
+        source: s.source.clone(),
+        window_title: s.window_title.clone(),
+        out: "",
+        fps: s.fps,
+        bitrate_kbps: s.bitrate_kbps,
+        duration_ms: 0u64,
+        width: s.width,
+        height: s.height,
+        monitor: s.monitor,
+        quiet: true,
+        error: ""
+    }
+    let resolved: (SourceRect, str) = resolve_source(opts)
+    if resolved.1 != "" {
+        s.status = resolved.1
+        return false
+    }
+    let rect: SourceRect = resolved.0
+    let cap: Capture = capture_open(rect.monitor, rect.cx, rect.cy, rect.cw, rect.ch)
+    if !cap.open {
+        s.status = "Could not open the desktop capture"
+        return false
+    }
+    s.rect = rect
+    s.cap = cap
+    s.rec = recorder_new(cap.width, cap.height, s.fps, s.bitrate_kbps)
+    s.buf = capture_alloc(cap)
+    s.interval_ns = frame_interval_us(s.fps) * 1000u64
+    s.recording = true
+    s.paused = false
+    s.frames = 0u64
+    s.elapsed_ms = 0u64
+    s.accum_ms = 0u64
+    s.resume_ns = std.time.wall_ns().to_u64()
+    s.out_path = ""
+    s.status = "Recording ${cap.width}x${cap.height} at ${s.fps} fps"
+    true
+}
+
+fn gui_stop(mut s: GuiState) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, CaptureHost } {
+    s.recording = false
+    s.paused = false
+    let now_ns: u64 = std.time.wall_ns().to_u64()
+    if s.resume_ns > 0u64 {
+        s.elapsed_ms = s.accum_ms + (now_ns - s.resume_ns) / 1000000u64
+    }
+    if s.cap.open {
+        capture_close(mut s.cap)
+    }
+    let count: u64 = recorder_frame_count(s.rec)
+    if avi_is_empty(s.rec.writer) {
+        s.status = "Nothing was recorded"
+        return
+    }
+    let dir: str = if s.out_dir != "" { s.out_dir.clone() } else { default_dir() }
+    let name: str = unique_file_name(now_ns / 1000000u64, "avi", file_taken(dir, default_file_name(now_ns / 1000000u64, "avi")))
+    let path: str = "${dir}\\${name}"
+    let bytes: Vec<u8> = recorder_build(s.rec)
+    let written: bool = try {
+        std.sys.Fs.write(path, bytes)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if written {
+        s.out_path = path.clone()
+        s.last_out = path
+        s.status = "Saved ${count} frames to ${name}"
+        let _ = save_settings(gui_settings(s))
+    } else {
+        s.status = "Could not write ${path}"
+    }
+    s.rec = recorder_new(1u32, 1u32, s.fps, s.bitrate_kbps)
+}
+
+fn file_taken(dir: str, name: str) -> bool needs { std.sys.Fs } {
+    let entries: Vec<std.sys.DirEntry> = try {
+        std.sys.Fs.list(dir)?
+    } catch {
+        std.sys.IoError { .. } => return false
+    }
+    for i in 0..entries.len() {
+        if entries[i].name == name { return true }
+    }
+    false
+}
+
+fn default_dir() -> str needs { std.sys.Env } {
+    let home: str = std.os.env("USERPROFILE") ?? "."
+    "${home}\\Videos"
+}
+
+/// Entry point for the windowed recorder.
+pub fn run_gui() -> u8 needs { ui.WindowHost, CaptureHost, std.sys.Fs, std.sys.Clock, std.sys.Env, ui.desktop.DesktopSys, ui.desktop.Host } {
+    let cfg: Settings = load_settings()
+    let state: GuiState = gui_state_from_settings(cfg)
+    ui.app.run("BloodCam ${VERSION}", 560.0, 420.0, state, gui_draw, gui_on)
+}
+
+fn settings_path() -> str needs { std.sys.Env } {
+    let appdata: str = std.os.env("APPDATA") ?? "."
+    "${appdata}\\BloodCam\\settings.json"
+}
+
+pub fn load_settings() -> Settings needs { std.sys.Fs, std.sys.Env } {
+    let path: str = settings_path()
+    let raw: Option<Vec<u8>> = try {
+        .Some(std.sys.Fs.read(path)?)
+    } catch {
+        std.sys.IoError { .. } => .None
+    }
+    let bytes: Vec<u8> = raw ?? return settings_default()
+    let text: str = std.text.from_utf8(bytes) ?? return settings_default()
+    let s: Settings = settings_from_json(text)
+    if settings_valid(s) { s } else { settings_default() }
+}
+
+pub fn save_settings(s: Settings) -> bool needs { std.sys.Fs, std.sys.Env } {
+    let path: str = settings_path()
+    let dir: str = dir_of(path)
+    let _ = try {
+        std.sys.Fs.make_dir_all(dir)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    try {
+        std.sys.write_text(path, settings_to_json(s))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}

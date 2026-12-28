@@ -1,0 +1,5 @@
+.blood/
+.blood-win/
+out/
+target/
+*.log

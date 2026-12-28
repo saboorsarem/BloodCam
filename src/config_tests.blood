@@ -1,0 +1,122 @@
+namespace bloodcam
+
+test "bitrate math maps kbps to MJPEG quality" {
+    assert bitrate_to_quality(0u64) == 50u32
+    assert bitrate_to_quality(4000u64) == 70u32
+    assert bitrate_to_quality(6000u64) == 80u32
+    assert bitrate_to_quality(8000u64) == 90u32
+    assert bitrate_to_quality(20000u64) == 95u32
+}
+
+test "frame timers stay in microseconds" {
+    assert frame_interval_us(30u64) == 33333u64
+    assert frame_interval_us(60u64) == 16667u64
+    assert frame_interval_us(0u64) == 33333u64
+    assert frames_for_duration(30u64, 5000u64) == 150u64
+    assert frames_for_duration(60u64, 1000u64) == 60u64
+    assert frames_for_duration(30u64, 0u64) == 0u64
+    assert expected_bytes(6000u64, 2000u64) == 1500000u64
+    assert format_duration(0u64) == "00:00"
+    assert format_duration(65000u64) == "01:05"
+    assert format_duration(600000u64) == "10:00"
+    assert format_kbps(6000u64) == "6000 kbps"
+}
+
+test "file naming builds a UTC stamp" {
+    assert file_stamp_from_unix_ms(0u64) == "19700101-000000"
+    assert file_stamp_from_unix_ms(1735300000000u64) == "20241227-114640"
+    assert default_file_name(1735300000000u64, "avi") == "bloodcam-20241227-114640.avi"
+    assert unique_file_name(1735300000000u64, "avi", false) == "bloodcam-20241227-114640.avi"
+    assert unique_file_name(1735300000000u64, "avi", true) == "bloodcam-20241227-114640-2.avi"
+    assert file_ext_lower("C:\\Videos\\clip.AVI") == "avi"
+    assert file_ext_lower("clip.avi") == "avi"
+    assert file_ext_lower("clip") == ""
+    assert file_ext_lower("C:\\a.b\\clip") == ""
+    assert dir_of("C:\\Videos\\clip.avi") == "C:\\Videos"
+    assert dir_of("clip.avi") == ""
+}
+
+test "number and unit parsers reject junk" {
+    assert parse_dec_u64("0") is .Some { value: 0u64 }
+    assert parse_dec_u64("30") is .Some { value: 30u64 }
+    assert parse_dec_u64("") is .None
+    assert parse_dec_u64("3a") is .None
+    assert parse_dec_u64("-5") is .None
+    assert parse_bitrate_kbps("6000k") is .Some { value: 6000u64 }
+    assert parse_bitrate_kbps("4000") is .Some { value: 4000u64 }
+    assert parse_bitrate_kbps("8000K") is .Some { value: 8000u64 }
+    assert parse_bitrate_kbps("10k") is .None
+    assert parse_bitrate_kbps("abc") is .None
+    assert parse_duration_ms("10") is .Some { value: 10000u64 }
+    assert parse_duration_ms("10s") is .Some { value: 10000u64 }
+    assert parse_duration_ms("2.5") is .Some { value: 2500u64 }
+    assert parse_duration_ms("0.5s") is .Some { value: 500u64 }
+    assert parse_duration_ms("x") is .None
+    assert parse_duration_ms("1.2.3") is .None
+    let sz: Size = parse_size("1280x720") ?? return
+    assert sz.w == 1280u32 && sz.h == 720u32
+    assert parse_size("1280") is .None
+    assert parse_size("1920x1080") is .Some { value: _ }
+    assert parse_size("10x10") is .None
+}
+
+test "settings json round-trips" {
+    let d: Settings = settings_default()
+    assert settings_valid(d)
+    assert settings_to_json(d).contains("\"fps\": 30")
+    let loaded: Settings = settings_from_json(settings_to_json(d))
+    assert loaded.source == "screen" && loaded.fps == 30u64 && loaded.bitrate_kbps == 6000u64
+    assert loaded.width == 1280u32 && loaded.height == 720u32
+    let custom: Settings = Settings { source: "window", fps: 60u64, bitrate_kbps: 8000u64, out_dir: "C:\\Vids", window_title: "Chrome \"tab\"", width: 1920u32, height: 1080u32, monitor: 1u64 }
+    let back: Settings = settings_from_json(settings_to_json(custom))
+    assert back.source == "window" && back.fps == 60u64 && back.bitrate_kbps == 8000u64
+    assert back.out_dir == "C:\\Vids" && back.window_title == "Chrome \"tab\""
+    assert back.width == 1920u32 && back.height == 1080u32 && back.monitor == 1u64
+    // Out-of-range values fall back to defaults rather than failing the app.
+    let bad: Settings = settings_from_json("{\"fps\": 500, \"bitrate_kbps\": 1, \"source\": \"camera\", \"width\": 5}")
+    assert bad.fps == 30u64 && bad.bitrate_kbps == 6000u64 && bad.source == "screen" && bad.width == 1280u32
+    assert settings_from_json("").fps == 30u64
+    assert json_escape("a\"b\\c") == "a\\\"b\\\\c"
+}
+
+test "cli parses record options" {
+    let args: Vec<str> = ["record", "--out", "clip.avi", "--fps", "60", "--bitrate", "8000k", "--duration", "10", "--size", "1920x1080"]
+    let c: CliArgs = parse_cli(args)
+    assert c.kind is .Record && c.error == ""
+    assert c.out == "clip.avi" && c.fps == 60u64 && c.bitrate_kbps == 8000u64
+    assert c.duration_ms == 10000u64 && c.width == 1920u32 && c.height == 1080u32
+    assert c.source == "screen"
+    let with_eq: Vec<str> = ["record", "--out=eq.avi", "--bitrate=4000K", "--source=window", "--window-title=Notepad"]
+    let c2: CliArgs = parse_cli(with_eq)
+    assert c2.out == "eq.avi" && c2.bitrate_kbps == 4000u64 && c2.source == "window" && c2.window_title == "Notepad"
+}
+
+test "cli reports usage errors" {
+    assert parse_cli(["--help"]).kind is .Help
+    assert parse_cli(["--version"]).kind is .Version
+    assert parse_cli(["list-sources"]).kind is .ListSources
+    assert parse_cli([]).kind is .Help
+    let unknown: CliArgs = parse_cli(["frobnicate"])
+    assert unknown.kind is .Unknown && unknown.error.contains("frobnicate")
+    let bad_fps: CliArgs = parse_cli(["record", "--fps", "999"])
+    assert bad_fps.error.contains("--fps")
+    let bad_br: CliArgs = parse_cli(["record", "--bitrate", "nope"])
+    assert bad_br.error.contains("--bitrate")
+    let bad_src: CliArgs = parse_cli(["record", "--source", "camera"])
+    assert bad_src.error.contains("--source")
+    let bad_opt: CliArgs = parse_cli(["record", "--nope"])
+    assert bad_opt.error.contains("--nope")
+    let missing: CliArgs = parse_cli(["record", "--out"])
+    assert missing.error.contains("--out")
+    assert usage_text().contains("bloodcam record")
+    assert usage_text().contains(VERSION)
+}
+
+test "exit codes name each failure class" {
+    assert exit_code_name(0u8) == "ok"
+    assert exit_code_name(1u8) == "capture"
+    assert exit_code_name(2u8) == "usage"
+    assert exit_code_name(3u8) == "encode"
+    assert exit_code_name(4u8) == "io"
+    assert exit_code_name(9u8) == "unknown"
+}

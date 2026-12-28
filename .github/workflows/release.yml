@@ -1,0 +1,95 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and verify
+    uses: ./.github/workflows/windows.yml
+
+  publish:
+    name: Publish GitHub release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Download Windows executable
+        uses: actions/download-artifact@v8
+        with:
+          name: bloodcam-windows-x86_64
+          path: dist/bin
+
+      - name: Assemble release archive
+        run: |
+          set -euo pipefail
+          pkg=dist/bloodcam-windows-x86_64
+          mkdir -p "$pkg/sample"
+          cp dist/bin/bloodcam.exe "$pkg/"
+          cp README.md LICENSE CHANGELOG.md GAP_ANALYSIS.md "$pkg/"
+          if [ -f sample/bloodcam-5s.avi ]; then cp sample/bloodcam-5s.avi "$pkg/sample/"; fi
+          cp dist/bin/bloodcam.exe "dist/bloodcam-${GITHUB_REF_NAME}.exe"
+          (
+            cd dist
+            zip -r -X bloodcam-windows-x86_64.zip bloodcam-windows-x86_64 >/dev/null
+            sha256sum bloodcam-windows-x86_64.zip "bloodcam-${GITHUB_REF_NAME}.exe" > SHA256SUMS.txt
+          )
+          ls -lh dist/bloodcam-windows-x86_64.zip "dist/bloodcam-${GITHUB_REF_NAME}.exe" dist/SHA256SUMS.txt
+          cat dist/SHA256SUMS.txt
+
+      - name: Compose release notes
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          python3 - "$tag" <<'PY' > dist/RELEASE_NOTES.md
+          import sys
+
+          tag = sys.argv[1]
+          print(f"""BloodCam {tag} — the first public build of a native Windows screen recorder written in pure Blood.
+
+          ### Highlights
+
+          - DXGI Desktop Duplication capture with a GDI BitBlt fallback, driven from a small C shim compiled into the executable.
+          - Pure-Blood MJPEG (4:2:0) encoder and RIFF AVI writer with a full `idx1` index.
+          - CLI: `bloodcam record`, `bloodcam list-sources`, `--version`, `--help`.
+          - GUI: Record/Stop, Pause/Resume, Screen/Window source, 30/60 fps, 4000/6000/8000 kbps, live timer, Open folder, JSON settings.
+
+          ### Download
+
+          | Asset | Description |
+          |---|---|
+          | `bloodcam-windows-x86_64.zip` | Portable Windows 10/11 x64 build: `bloodcam.exe`, README, LICENSE, CHANGELOG, GAP_ANALYSIS, sample recording |
+          | `bloodcam-{tag}.exe` | Standalone Windows x64 executable (same binary, no unzip needed) |
+          | `SHA256SUMS.txt` | SHA-256 checksums of the archive and the standalone executable |
+
+          Verify a download with `certutil -hashfile bloodcam-windows-x86_64.zip SHA256` on Windows, or `sha256sum -c SHA256SUMS.txt` on Linux and macOS.
+
+          **Requirements:** Windows 10/11 x86-64 with a display adapter that supports DXGI Desktop Duplication. Output is MJPEG in AVI; audio, Windows Graphics Capture and FFmpeg FFI are documented as blocked in `GAP_ANALYSIS.md`.
+          """)
+          PY
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          gh release create "$tag" \
+            dist/bloodcam-windows-x86_64.zip \
+            "dist/bloodcam-${tag}.exe" \
+            dist/SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "BloodCam ${tag}" \
+            --notes-file dist/RELEASE_NOTES.md \
+            --verify-tag

@@ -1,0 +1,31 @@
+Package {
+    name: "bloodcam"
+    version: "0.1.0"
+    entry: "bloodcam.main"
+    toolchain: "0.0.25"
+    src: "src"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
+        Dep { name: "image", source: .Blood }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "bloodcam_monitor_count",
+            "bloodcam_monitor_rect",
+            "bloodcam_capture_open",
+            "bloodcam_capture_width",
+            "bloodcam_capture_height",
+            "bloodcam_capture_grab",
+            "bloodcam_capture_close",
+            "bloodcam_window_count",
+            "bloodcam_window_info"
+        ]
+        windows: Link {
+            c_sources: ["src/capture_win.c"]
+            c_flags: ["-DWIN32_LEAN_AND_MEAN", "-DUNICODE", "-D_UNICODE", "-DCOBJMACROS"]
+            libs: ["d3d11", "dxgi", "user32", "gdi32", "ole32"]
+        }
+    }
+}

@@ -1,0 +1,73 @@
+namespace bloodcam
+
+/// Writes one line to stdout; false means the console write failed (nothing else to do).
+pub fn say(msg: str) -> bool needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out(std.bytes.of_str(msg))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+fn cmd_version() needs { std.sys.Stdio } {
+    let _ = say("${APP_NAME} ${VERSION}\n")
+}
+
+fn cmd_list_sources() needs { CaptureHost, std.sys.Stdio } {
+    let mons: Vec<Monitor> = list_monitors()
+    let _ = say("Monitors (${mons.len()}):\n")
+    for i in 0..mons.len() {
+        let m: Monitor = mons[i]
+        let _ = say("  [${m.index}] ${m.w}x${m.h} at ${m.x},${m.y}\n")
+    }
+    let wins: Vec<WindowInfo> = list_windows()
+    let _ = say("Windows (${wins.len()}):\n")
+    for i in 0..wins.len() {
+        let w: WindowInfo = wins[i]
+        let _ = say("  [${w.index}] ${w.w}x${w.h} at ${w.x},${w.y}  ${w.title}\n")
+    }
+}
+
+fn cmd_record(opts: CliArgs) needs { CaptureHost, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Env, std.sys.Signals, std.sys.Process } {
+    if opts.source == "window" && opts.window_title == "" {
+        let _ = say("error: --source window needs --window-title <text> (exit ${exit_code_name(2u8)})\n")
+        std.sys.Process.exit(2u8)
+    }
+    let res: RecordResult = record_run(opts)
+    if !res.ok {
+        let _ = say("error: ${res.error}\n")
+        std.sys.Process.exit(1u8)
+    }
+    let _ = say("wrote ${res.out} (${res.frames} frames, ${res.bytes} bytes, ${res.elapsed_ms} ms)\n")
+}
+
+fn run(argv: Vec<str>) -> u8 needs { CaptureHost, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Env, std.sys.Signals, std.sys.Process } {
+    let cli: CliArgs = parse_cli(argv)
+    if cli.error != "" {
+        let _ = say("error: ${cli.error}\n")
+        let _ = say("run `bloodcam --help` for usage\n")
+        return 2u8
+    }
+    match cli.kind {
+        .Help => { let _ = say(usage_text()) }
+        .Version => cmd_version()
+        .ListSources => cmd_list_sources()
+        .Record => cmd_record(cli)
+        .Unknown => { let _ = say(usage_text()) }
+    }
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, CaptureHost, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live } {
+        let args: Vec<str> = std.os.args()
+        if args.len() == 0u64 {
+            return run_gui()
+        }
+        if args[0] == "gui" {
+            return run_gui()
+        }
+        run(args)
+    }
+}

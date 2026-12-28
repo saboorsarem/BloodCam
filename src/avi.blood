@@ -1,0 +1,165 @@
+namespace bloodcam
+
+// Pure-Blood AVI writer: RIFF container carrying one MJPEG video stream.
+// Built frame-by-frame in memory, then flushed once when recording stops.
+
+pub struct AviWriter {
+    pub width: u32 = 0
+    pub height: u32 = 0
+    pub fps: u64 = 30
+    pub frames: Vec<Vec<u8>> = []
+}
+
+pub fn avi_new(width: u32, height: u32, fps: u64) -> AviWriter {
+    let safe_fps: u64 = if fps == 0u64 { 30u64 } else { fps }
+    AviWriter { width, height, fps: safe_fps, frames: [] }
+}
+
+pub fn avi_push(mut a: AviWriter, move frame: Vec<u8>) {
+    if frame.len() > 0u64 {
+        a.frames.push(frame)
+    }
+}
+
+pub fn avi_frame_count(a: AviWriter) -> u64 {
+    a.frames.len()
+}
+
+pub fn avi_is_empty(a: AviWriter) -> bool {
+    a.frames.len() == 0u64
+}
+
+pub fn avi_payload_size(a: AviWriter) -> u64 {
+    let total: u64 = 0u64
+    for i in 0..a.frames.len() {
+        let n: u64 = a.frames[i].len()
+        total = total + 8u64 + n + (n % 2u64)
+    }
+    total
+}
+
+priv fn push_tag(mut b: std.bytes.Bytes, tag: [u8]) {
+    b.push_bytes(tag)
+}
+
+pub fn avi_build(a: AviWriter) -> Vec<u8> {
+    let count: u64 = a.frames.len()
+    let idx1_size: u64 = 16u64 * count
+    let max_frame: u64 = if count == 0u64 { 0u64 } else {
+        let m: u64 = 0u64
+        for i in 0..count {
+            let n: u64 = a.frames[i].len()
+            if n > m { m = n }
+        }
+        m
+    }
+    let us_per_frame: u32 = (1000000u64 / a.fps).to_u32()
+
+    // movi body first so its exact size drives the RIFF and list sizes.
+    let body = std.bytes.Bytes.new()
+    push_tag(mut body, "movi")
+    let offsets: Vec<u64> = []
+    let pos: u64 = 4u64
+    for i in 0..count {
+        let frame: Vec<u8> = a.frames[i].clone()
+        let n: u64 = frame.len()
+        offsets.push(pos)
+        push_tag(mut body, "00dc")
+        body.push_u32_le(n.to_u32())
+        body.push_bytes(frame)
+        if n % 2u64 == 1u64 {
+            body.push_byte(0u8)
+        }
+        pos = pos + 8u64 + n + (n % 2u64)
+    }
+    let body_len: u64 = body.len()
+    let riff_size: u64 = 4u64 + 8u64 + 192u64 + 8u64 + body_len + 8u64 + idx1_size
+
+    let b = std.bytes.Bytes.with_capacity(riff_size + 8u64)
+
+    push_tag(mut b, "RIFF")
+    b.push_u32_le(riff_size.to_u32())
+    push_tag(mut b, "AVI ")
+
+    // LIST hdrl
+    push_tag(mut b, "LIST")
+    b.push_u32_le(192u32)
+    push_tag(mut b, "hdrl")
+
+    // avih
+    push_tag(mut b, "avih")
+    b.push_u32_le(56u32)
+    b.push_u32_le(us_per_frame)
+    b.push_u32_le(0u32)
+    b.push_u32_le(0u32)
+    b.push_u32_le(0x10u32)
+    b.push_u32_le(count.to_u32())
+    b.push_u32_le(0u32)
+    b.push_u32_le(1u32)
+    b.push_u32_le(max_frame.to_u32())
+    b.push_u32_le(a.width)
+    b.push_u32_le(a.height)
+    b.push_u32_le(0u32)
+    b.push_u32_le(0u32)
+    b.push_u32_le(0u32)
+    b.push_u32_le(0u32)
+
+    // LIST strl
+    push_tag(mut b, "LIST")
+    b.push_u32_le(116u32)
+    push_tag(mut b, "strl")
+
+    // strh
+    push_tag(mut b, "strh")
+    b.push_u32_le(56u32)
+    push_tag(mut b, "vids")
+    push_tag(mut b, "MJPG")
+    b.push_u32_le(0u32)
+    b.push_u16_le(0u16)
+    b.push_u16_le(0u16)
+    b.push_u32_le(0u32)
+    b.push_u32_le(1u32)
+    b.push_u32_le(a.fps.to_u32())
+    b.push_u32_le(0u32)
+    b.push_u32_le(count.to_u32())
+    b.push_u32_le(max_frame.to_u32())
+    b.push_u32_le(0xFFFFFFFFu32)
+    b.push_u32_le(0u32)
+    b.push_u16_le(0u16)
+    b.push_u16_le(0u16)
+    b.push_u16_le(a.width.to_u16())
+    b.push_u16_le(a.height.to_u16())
+
+    // strf (BITMAPINFOHEADER)
+    push_tag(mut b, "strf")
+    b.push_u32_le(40u32)
+    b.push_u32_le(40u32)
+    b.push_u32_le(a.width)
+    b.push_u32_le(a.height)
+    b.push_u16_le(1u16)
+    b.push_u16_le(24u16)
+    push_tag(mut b, "MJPG")
+    b.push_u32_le(a.width * a.height * 3u32)
+    b.push_u32_le(0u32)
+    b.push_u32_le(0u32)
+    b.push_u32_le(0u32)
+    b.push_u32_le(0u32)
+
+    // LIST movi
+    push_tag(mut b, "LIST")
+    b.push_u32_le(body_len.to_u32())
+    b.push_bytes(body.view_of())
+
+    // idx1
+    push_tag(mut b, "idx1")
+    b.push_u32_le(idx1_size.to_u32())
+    for i in 0..count {
+        let n: u64 = a.frames[i].len()
+        push_tag(mut b, "00dc")
+        b.push_u32_le(0x10u32)
+        b.push_u32_le(offsets[i].to_u32())
+        b.push_u32_le(n.to_u32())
+    }
+
+    std.bytes.Bytes.into_vec(move b)
+}

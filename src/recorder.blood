@@ -1,0 +1,200 @@
+namespace bloodcam
+
+pub struct Recorder {
+    pub width: u32 = 0
+    pub height: u32 = 0
+    pub fps: u64 = 30
+    pub quality: u32 = 80
+    pub frames: u64 = 0
+    pub repeats: u64 = 0
+    pub last_jpeg: Vec<u8> = []
+    pub writer: AviWriter = AviWriter { width: 0, height: 0, fps: 30, frames: [] }
+}
+
+pub fn recorder_new(width: u32, height: u32, fps: u64, bitrate_kbps: u64) -> Recorder {
+    Recorder { width, height, fps, quality: bitrate_to_quality(bitrate_kbps), frames: 0u64, repeats: 0u64, last_jpeg: [], writer: avi_new(width, height, fps) }
+}
+
+/// Encodes one RGBA8 frame as baseline JPEG (4:2:0) and appends it to the AVI.
+pub fn recorder_add_frame(mut r: Recorder, move pixels: Vec<u8>) -> bool {
+    let need: u64 = r.width.to_u64() * r.height.to_u64() * 4u64
+    if pixels.len() != need || need == 0u64 { return false }
+    let img: image.Image = image.Image { w: r.width, h: r.height, pixels }
+    let jpg: Vec<u8> = image.jpeg_encode_420(img, r.quality) ?? return false
+    r.last_jpeg = jpg.clone()
+    avi_push(mut r.writer, move jpg)
+    r.frames = r.frames + 1u64
+    true
+}
+
+/// Repeats the last encoded frame so a still desktop keeps a constant frame rate.
+pub fn recorder_repeat_frame(mut r: Recorder) -> bool {
+    if r.last_jpeg.len() == 0u64 { return false }
+    avi_push(mut r.writer, r.last_jpeg.clone())
+    r.repeats = r.repeats + 1u64
+    true
+}
+
+pub fn recorder_build(r: Recorder) -> Vec<u8> {
+    avi_build(r.writer)
+}
+
+pub fn recorder_frame_count(r: Recorder) -> u64 {
+    avi_frame_count(r.writer)
+}
+
+// --- run loop --------------------------------------------------------------------
+
+pub struct RecordResult {
+    pub ok: bool = false
+    pub out: str = ""
+    pub frames: u64 = 0
+    pub bytes: u64 = 0
+    pub elapsed_ms: u64 = 0
+    pub error: str = ""
+}
+
+@derive(Copy)
+struct SourceRect {
+    pub monitor: u64 = 0
+    pub cx: i32 = 0
+    pub cy: i32 = 0
+    pub cw: i32 = 0
+    pub ch: i32 = 0
+}
+
+fn resolve_source(opts: CliArgs) -> (SourceRect, str) needs { CaptureHost } {
+    let mons: Vec<Monitor> = list_monitors()
+    if mons.len() == 0u64 {
+        return (SourceRect { monitor: 0u64, cx: 0i32, cy: 0i32, cw: 1280i32, ch: 720i32 }, "no capturable monitor found")
+    }
+    let wi: u64 = if opts.source == "window" { 1u64 } else { 0u64 }
+    if wi == 1u64 {
+        let win: WindowInfo = find_window(opts.window_title) ?? return (SourceRect { monitor: 0u64, cx: 0i32, cy: 0i32, cw: 0i32, ch: 0i32 }, "no visible window matches \"${opts.window_title}\"")
+        // The window is captured as a crop of the monitor its centre sits on.
+        let mon_idx: u64 = 0u64
+        let wx: i64 = win.x + win.w / 2i64
+        let wy: i64 = win.y + win.h / 2i64
+        for i in 0..mons.len() {
+            let m: Monitor = mons[i]
+            if wx >= m.x && wx < m.x + m.w && wy >= m.y && wy < m.y + m.h {
+                mon_idx = m.index
+            }
+        }
+        let m: Monitor = mons[mon_idx]
+        let cx: i64 = win.x
+        let cy: i64 = win.y
+        let cw: i64 = win.w
+        let ch: i64 = win.h
+        if cx < m.x { cw = cw - (m.x - cx); cx = m.x }
+        if cy < m.y { ch = ch - (m.y - cy); cy = m.y }
+        if cx + cw > m.x + m.w { cw = m.x + m.w - cx }
+        if cy + ch > m.y + m.h { ch = m.y + m.h - cy }
+        if cw < 16i64 || ch < 16i64 {
+            return (SourceRect { monitor: mon_idx, cx: 0i32, cy: 0i32, cw: 0i32, ch: 0i32 }, "window is outside the capturable desktop")
+        }
+        return (SourceRect { monitor: mon_idx, cx: cx.to_i32(), cy: cy.to_i32(), cw: cw.to_i32(), ch: ch.to_i32() }, "")
+    }
+    let mi: u64 = opts.monitor
+    if mi >= mons.len() { mi = 0u64 }
+    let m: Monitor = mons[mi]
+    let cw: i64 = opts.width.to_i64()
+    let ch: i64 = opts.height.to_i64()
+    if cw > m.w || ch > m.h {
+        cw = m.w
+        ch = m.h
+    }
+    let cx: i64 = m.x + (m.w - cw) / 2i64
+    let cy: i64 = m.y + (m.h - ch) / 2i64
+    (SourceRect { monitor: mi, cx: cx.to_i32(), cy: cy.to_i32(), cw: cw.to_i32(), ch: ch.to_i32() }, "")
+}
+
+pub fn default_out_path(width: u32, height: u32) -> str needs { std.sys.Env, std.sys.Clock } {
+    let home: str = std.os.env("USERPROFILE") ?? "."
+    let stamp: str = file_stamp_from_unix_ms(std.time.wall_ns().to_u64() / 1000000u64)
+    "${home}\\Videos\\bloodcam-${stamp}.avi"
+}
+
+fn close_watcher(move w: std.sys.SignalWatcher) -> bool needs { std.sys.Signals } {
+    try {
+        std.sys.SignalWatcher.close(w)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+pub fn record_run(opts: CliArgs) -> RecordResult needs { CaptureHost, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Env, std.sys.Signals } {
+    let out_path: str = if opts.out != "" { opts.out } else { default_out_path(opts.width, opts.height) }
+    if file_ext_lower(out_path) != "avi" {
+        return RecordResult { ok: false, out: out_path, frames: 0u64, bytes: 0u64, elapsed_ms: 0u64, error: "only .avi output is supported in v0.1 (MJPEG + PCM)" }
+    }
+    let resolved: (SourceRect, str) = resolve_source(opts)
+    let rect: SourceRect = resolved.0
+    if resolved.1 != "" {
+        return RecordResult { ok: false, out: out_path, frames: 0u64, bytes: 0u64, elapsed_ms: 0u64, error: resolved.1 }
+    }
+    let cap: Capture = capture_open(rect.monitor, rect.cx, rect.cy, rect.cw, rect.ch)
+    if !cap.open {
+        return RecordResult { ok: false, out: out_path, frames: 0u64, bytes: 0u64, elapsed_ms: 0u64, error: "failed to open desktop capture on monitor ${rect.monitor}" }
+    }
+    let rec: Recorder = recorder_new(cap.width, cap.height, opts.fps, opts.bitrate_kbps)
+    let interval_ns: u64 = frame_interval_us(opts.fps) * 1000u64
+    let total: u64 = if opts.duration_ms > 0u64 { frames_for_duration(opts.fps, opts.duration_ms) } else { 0u64 }
+    let watcher: std.sys.SignalWatcher = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term, std.sys.Signal.Hup]) ?? return RecordResult { ok: false, out: out_path, frames: 0u64, bytes: 0u64, elapsed_ms: 0u64, error: "failed to install the interrupt watcher" }
+    let start_ns: u64 = std.time.wall_ns().to_u64()
+    let idx: u64 = 0u64
+    let stop: bool = false
+    let encode_failures: u64 = 0u64
+    let buf: std.bytes.Bytes = capture_alloc(cap)
+    while !stop {
+        if total > 0u64 && idx >= total { break }
+        let target_ns: u64 = start_ns + idx * interval_ns
+        let now_ns: u64 = std.time.wall_ns().to_u64()
+        if target_ns > now_ns {
+            let wait_ms: i64 = ((target_ns - now_ns) / 1000000u64).to_i64()
+            if wait_ms > 0i64 {
+                std.time.sleep(std.time.millis(wait_ms))
+            }
+        }
+        let sig: Option<std.sys.Signal> = std.sys.Signals.try_recv(watcher) ?? .None
+        if sig is .Some { stop = true }
+        let got: bool = capture_grab_into(mut cap, mut buf)
+        if !cap.open {
+            // Duplication lost: re-open once and carry on with the next tick.
+            let reopened: Capture = capture_open(rect.monitor, rect.cx, rect.cy, rect.cw, rect.ch)
+            if reopened.open && reopened.width == rec.width && reopened.height == rec.height {
+                cap = reopened
+            } else {
+                if reopened.open { capture_close(mut reopened) }
+                stop = true
+                break
+            }
+        }
+        if got {
+            let px: Vec<u8> = std.bytes.Bytes.into_vec(move buf)
+            if !recorder_add_frame(mut rec, move px) {
+                encode_failures = encode_failures + 1u64
+                if encode_failures > 3u64 { stop = true }
+            }
+            buf = capture_alloc(cap)
+        } else {
+            let _ = recorder_repeat_frame(mut rec)
+        }
+        idx = idx + 1u64
+        if !opts.quiet && total > 0u64 && idx % opts.fps == 0u64 {
+            say("  recorded ${idx} frame(s)\n")
+        }
+    }
+    capture_close(mut cap)
+    let _ = close_watcher(move watcher)
+    let elapsed_ms: u64 = (std.time.wall_ns().to_u64() - start_ns) / 1000000u64
+    let count: u64 = recorder_frame_count(rec)
+    if count == 0u64 {
+        return RecordResult { ok: false, out: out_path, frames: 0u64, bytes: 0u64, elapsed_ms, error: "no frames were captured (the desktop produced no updates)" }
+    }
+    let bytes: Vec<u8> = recorder_build(rec)
+    let size: u64 = bytes.len()
+    std.sys.Fs.write(out_path, bytes) ?? return RecordResult { ok: false, out: out_path, frames: count, bytes: 0u64, elapsed_ms, error: "could not write ${out_path}" }
+    RecordResult { ok: true, out: out_path, frames: count, bytes: size, elapsed_ms, error: "" }
+}

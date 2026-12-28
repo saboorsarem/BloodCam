@@ -1,0 +1,138 @@
+namespace bloodcam
+
+pub extern service CaptureHost {
+    fn monitor_count() -> i32 = "bloodcam_monitor_count"
+    fn monitor_rect(index: i32, mut out: [i64]) -> i32 = "bloodcam_monitor_rect"
+    fn capture_open(index: i32, cx: i32, cy: i32, cw: i32, ch: i32) -> i32 = "bloodcam_capture_open"
+    fn capture_width() -> i32 = "bloodcam_capture_width"
+    fn capture_height() -> i32 = "bloodcam_capture_height"
+    fn capture_grab(mut out: [u8]) -> i64 = "bloodcam_capture_grab"
+    fn capture_close() = "bloodcam_capture_close"
+    fn window_count() -> i32 = "bloodcam_window_count"
+    fn window_info(index: i32, mut title: [u8], mut rect: [i64]) -> i32 = "bloodcam_window_info"
+}
+
+@derive(Copy)
+pub struct Monitor {
+    pub index: u64 = 0
+    pub x: i64 = 0
+    pub y: i64 = 0
+    pub w: i64 = 0
+    pub h: i64 = 0
+}
+
+pub struct WindowInfo {
+    pub index: u64 = 0
+    pub title: str = ""
+    pub x: i64 = 0
+    pub y: i64 = 0
+    pub w: i64 = 0
+    pub h: i64 = 0
+}
+
+pub fn monitor_count() -> i32 needs { CaptureHost } {
+    CaptureHost.monitor_count()
+}
+
+pub fn list_monitors() -> Vec<Monitor> needs { CaptureHost } {
+    let n: i32 = CaptureHost.monitor_count()
+    let out: Vec<Monitor> = []
+    let i: i32 = 0
+    while i < n {
+        let rect: Vec<i64> = [0i64, 0i64, 0i64, 0i64]
+        let rc: i32 = CaptureHost.monitor_rect(i, mut rect)
+        if rc == 0 {
+            out.push(Monitor { index: i.to_u64(), x: rect[0], y: rect[1], w: rect[2], h: rect[3] })
+        }
+        i = i + 1
+    }
+    out
+}
+
+pub fn list_windows() -> Vec<WindowInfo> needs { CaptureHost } {
+    let n: i32 = CaptureHost.window_count()
+    let out: Vec<WindowInfo> = []
+    let i: i32 = 0
+    while i < n {
+        let title: Vec<u8> = std.Vec.zeroed_u8(256u64)
+        let rect: Vec<i64> = [0i64, 0i64, 0i64, 0i64].to_vec()
+        let rc: i32 = CaptureHost.window_info(i, mut title, mut rect)
+        if rc == 0 {
+            let t: str = std.bytes.to_str(title) ?? ""
+            let cut: u64 = t.len()
+            for k in 0..t.len() {
+                if t.byte(k) == 0u8 {
+                    cut = k
+                    break
+                }
+            }
+            out.push(WindowInfo { index: i.to_u64(), title: t[0..cut].clone(), x: rect[0], y: rect[1], w: rect[2], h: rect[3] })
+        }
+        i = i + 1
+    }
+    out
+}
+
+pub fn find_window(title: str) -> Option<WindowInfo> needs { CaptureHost } {
+    let want: str = std.text.lower(title)
+    let wins: Vec<WindowInfo> = list_windows()
+    for i in 0..wins.len() {
+        let w: WindowInfo = wins[i]
+        if want.len() > 0u64 && std.text.lower(w.title).contains(want) {
+            return .Some(w.clone())
+        }
+    }
+    .None
+}
+
+// --- capture session -------------------------------------------------------------
+
+/// Fixed-position RGBA8 capture of a screen rectangle. The C shim owns the D3D11
+/// device and IDXGIOutputDuplication; this wraps open/grab/close with a reusable
+/// frame buffer.
+@derive(Copy)
+pub struct Capture {
+    pub width: u32 = 0
+    pub height: u32 = 0
+    pub open: bool = false
+}
+
+pub fn capture_open(monitor: u64, cx: i32, cy: i32, cw: i32, ch: i32) -> Capture needs { CaptureHost } {
+    CaptureHost.capture_close()
+    let rc: i32 = CaptureHost.capture_open(monitor.to_i32(), cx, cy, cw, ch)
+    if rc != 0 {
+        return Capture { width: 0u32, height: 0u32, open: false }
+    }
+    let w: u32 = CaptureHost.capture_width().to_u32()
+    let h: u32 = CaptureHost.capture_height().to_u32()
+    Capture { width: w, height: h, open: true }
+}
+
+/// Grabs one desktop frame into the capture's RGBA8 buffer. Returns true when a new
+/// frame landed, false when the desktop did not change within the timeout, and
+/// closes the capture when the duplication was lost (the caller re-opens).
+pub fn capture_grab_into(mut c: Capture, mut buf: std.bytes.Bytes) -> bool needs { CaptureHost } {
+    if !c.open { return false }
+    let need: u64 = c.width.to_u64() * c.height.to_u64() * 4u64
+    if buf.len() < need { return false }
+    let view: [u8] = buf.slice_mut(0u64, need)
+    let rc: i64 = CaptureHost.capture_grab(mut view)
+    if rc < 0i64 {
+        CaptureHost.capture_close()
+        c.open = false
+        return false
+    }
+    rc == 1i64
+}
+
+pub fn capture_close(mut c: Capture) needs { CaptureHost } {
+    if c.open {
+        CaptureHost.capture_close()
+        c.open = false
+    }
+}
+
+/// Allocates a zeroed RGBA8 frame buffer sized for a capture.
+pub fn capture_alloc(c: Capture) -> std.bytes.Bytes {
+    std.bytes.Bytes.zeroed(c.width.to_u64() * c.height.to_u64() * 4u64)
+}
