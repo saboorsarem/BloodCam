@@ -32,7 +32,7 @@ COLORS = {
     "slate": "#3a4a5c",
 }
 
-FALLBACK_RELEASE = "v0.1.1"
+FALLBACK_RELEASE = "v0.1.2"
 FALLBACK_DOWNLOADS = "0"
 
 
