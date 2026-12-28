@@ -1,0 +1,41 @@
+{
+  "schema": "bloodcam-bench/1",
+  "date_utc": "2026-12-28T01:16:55Z",
+  "label": "",
+  "host": {
+    "machine": "LAPTOP-4PSMM64",
+    "cpu": "12th Gen Intel(R) Core(TM) i5-12450H",
+    "cores": 8,
+    "logical": 12,
+    "ram_gb": 15.7,
+    "os": "Microsoft Windows 11 Pro for Workstations (10.0.26200)"
+  },
+  "tool": {
+    "app": "BloodCam 0.1.1",
+    "version": "0.1.1",
+    "exe_sha256": "0093f7f0452ea38c429f9cccda21b9d768dc211d5ddfd3f3fc7b42447bcc2d85",
+    "blood": "0.0.25",
+    "encoder": "mjpeg 4:2:0 (pkg/image jpeg_encode_420)",
+    "container": "avi"
+  },
+  "command": "bloodcam.exe record --out <tmp>.avi --fps 60 --bitrate 8000k --size 1920x1200 --duration 10 --quiet",
+  "settings": {
+    "size": "1920x1200",
+    "fps": 60,
+    "bitrate": "8000k",
+    "duration_s": 10
+  },
+  "results": {
+    "frames": 600,
+    "recorded_ms": 29779,
+    "wall_s": 30.62,
+    "effective_fps": 20.1,
+    "output_bytes": 165183698,
+    "output_mb": 157.53,
+    "output_mbps": 44.38,
+    "avg_cpu_percent_one_core": 52,
+    "avg_cpu_percent_machine": 4.3,
+    "peak_working_set_mb": 331.2
+  },
+  "notes": "CPU sampled from TotalProcessorTime over wall time (100% = one logical core). RAM is peak WorkingSet64. effective_fps is captured frames / recorded time; when it is below fps the machine could not encode every tick."
+}

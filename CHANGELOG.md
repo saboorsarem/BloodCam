@@ -4,6 +4,41 @@ All notable changes to BloodCam are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Repository polish, demo clips and reproducible benchmarks. No application code changed; the
+shipped version stays 0.1.1.
+
+### Added
+
+- **README rewrite** — hero with icon and badges (CI, release, downloads, MIT, Blood 0.0.25,
+  platform), *Why BloodCam*, screenshots, demo clips, an OBS comparison table, quick start
+  with checksum verification, features, a *How capture works* table, a measured performance
+  section, known limitations and BLOCKED items, roadmap, build instructions and credits.
+- **Demo clips** in `docs/demo/` — `screen-mode.mp4` and `window-mode.mp4`, recorded by
+  `bloodcam.exe` while its own window was driven, plus `comparison.md` (factual BloodCam vs
+  OBS Studio table; no OBS assets, no OBS numbers).
+- **`scripts/make-demo.ps1`** — reproduces both clips: starts a full-monitor capture through
+  the CLI, drives the GUI with synthetic clicks, crops the capture to the app window and
+  transcodes it to H.264 MP4 with ffmpeg when available.
+- **`scripts/benchmark.ps1`** — records a 10-second clip through the CLI, samples the process
+  (CPU time, peak working set) every 200 ms and writes
+  `docs/bench/result-<date>-<size>-<fps>fps.json` plus a row in `docs/bench/results.md`.
+- **`scripts/bench_chart.py`** and `docs/bench/chart.svg` — renders the benchmark chart from
+  the result files.
+- **`docs/bench/README.md`** — machine, toolchain, method and the four measured runs
+  (1280×720 and 1920×1200 at 30 and 60 fps).
+- **`scripts/repo_badges.py`** — renders the static and dynamic README badges to
+  `docs/assets/badges/*.svg` so the README does not depend on third-party badge services.
+- **Screenshots** in `docs/screenshots/` — screen mode, window mode, the saved settings file
+  and poster frames for the two demo clips.
+
+### Notes
+
+- The benchmark machine's session hands back blank frames from Desktop Duplication, so the
+  GDI `BitBlt` fallback did the capture during the measured runs; this is recorded in every
+  result file's notes and in `docs/bench/README.md`.
+
 ## [0.1.1] - 2026-12-28
 
 Window mode works end to end.

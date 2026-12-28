@@ -122,6 +122,28 @@ replaced when it actually produces nothing.
 **Cost.** The GDI path copies through a DIB section on the CPU; at 1280×720 / 30 fps it keeps
 up (verified: 60 frames recorded in 2.0 s of wall clock).
 
+### 6. Live preview thumbnail in the GUI — BLOCKED
+
+**Blocker.** Showing the captured picture inside the window needs
+`ui.Window.upload_image`, which is unreachable from `ui.app.run` in Blood 0.0.25 (the same
+limit Blood Office documents for its picture rendering: images paint as a grid or not at all
+from the app runner). A per-frame RGBA upload would also be the wrong API shape for a 30 fps
+preview.
+
+**Fallback shipped.** The GUI shows the live timer, the frame counter, the selected source and
+window title, and the output path. It does not pretend to preview.
+
+**Design.** Either a `ui.Window` frame surface exposed to `ui.app.run`, or a small native child
+window in the C shim that draws the latest staging texture with Direct2D. The recorder already
+has the pixels in `Capture.buf`, so the preview would read the same buffer the encoder uses.
+
+## Measured on the benchmark machine (GDI fallback)
+
+The benchmark runs in `docs/bench/` were captured through the GDI `BitBlt` fallback, because
+Desktop Duplication in that session returned blank frames (`§5`). The numbers therefore
+include a CPU copy of every frame; a session where duplication produces real frames skips that
+copy. Every result file records the binary SHA-256 and the sampling method.
+
 ## Out of scope for v0.1 (not blockers, deliberate)
 
 | Area | Status | Note |
