@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>BloodCam intro</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #000; overflow: hidden; }
+  #stage {
+    position: relative; width: 1920px; height: 1080px; overflow: hidden;
+    background: radial-gradient(120% 90% at 50% 46%, #1a0508 0%, #0b0203 46%, #030102 100%);
+    font-family: 'Inter', 'Segoe UI', sans-serif;
+  }
+  #world { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 50% 50%; }
+
+  /* --- background nebula --- */
+  #glowA, #glowB, #glowC { position: absolute; border-radius: 50%; filter: blur(120px); will-change: transform, opacity; }
+  #glowA { width: 1300px; height: 1300px; left: 310px; top: 120px; background: radial-gradient(circle, rgba(190,26,40,0.42) 0%, rgba(140,14,26,0.16) 42%, rgba(0,0,0,0) 70%); }
+  #glowB { width: 900px; height: 900px; left: 760px; top: 520px; background: radial-gradient(circle, rgba(255,86,98,0.22) 0%, rgba(120,10,20,0.08) 45%, rgba(0,0,0,0) 72%); }
+  #glowC { width: 1500px; height: 700px; left: 210px; top: 610px; background: radial-gradient(ellipse, rgba(96,10,20,0.55) 0%, rgba(40,6,10,0.18) 48%, rgba(0,0,0,0) 74%); }
+
+  #dust { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+
+  /* --- light rays behind the logo --- */
+  #rays {
+    position: absolute; left: 960px; top: 470px; width: 2600px; height: 2600px; margin: -1300px 0 0 -1300px;
+    border-radius: 50%; opacity: 0;
+    background: conic-gradient(from 0deg,
+      rgba(255,120,130,0) 0deg, rgba(255,130,140,0.34) 10deg, rgba(255,120,130,0) 26deg,
+      rgba(255,120,130,0) 58deg, rgba(255,160,168,0.24) 78deg, rgba(255,120,130,0) 98deg,
+      rgba(255,120,130,0) 138deg, rgba(255,130,140,0.36) 158deg, rgba(255,120,130,0) 180deg,
+      rgba(255,120,130,0) 218deg, rgba(255,160,168,0.22) 240deg, rgba(255,120,130,0) 262deg,
+      rgba(255,120,130,0) 298deg, rgba(255,130,140,0.3) 318deg, rgba(255,120,130,0) 338deg,
+      rgba(255,120,130,0) 360deg);
+    -webkit-mask-image: radial-gradient(circle, rgba(0,0,0,0) 22%, rgba(0,0,0,0.9) 44%, rgba(0,0,0,0) 66%);
+    mask-image: radial-gradient(circle, rgba(0,0,0,0) 22%, rgba(0,0,0,0.9) 44%, rgba(0,0,0,0) 66%);
+    mix-blend-mode: screen;
+  }
+
+  /* --- shockwave rings --- */
+  .ring {
+    position: absolute; left: 960px; top: 470px; width: 200px; height: 200px; margin: -100px 0 0 -100px;
+    border-radius: 50%; opacity: 0; box-sizing: border-box; transform-origin: 50% 50%;
+  }
+  #ring1 { border: 5px solid rgba(255,150,158,0.95); box-shadow: 0 0 60px 12px rgba(255,60,80,0.55), inset 0 0 40px rgba(255,80,96,0.5); }
+  #ring2 { border: 3px solid rgba(255,110,124,0.8); box-shadow: 0 0 40px 8px rgba(220,40,60,0.4); }
+  #ring3 { border: 2px solid rgba(255,190,196,0.55); }
+
+  /* --- the falling blood drop --- */
+  #drop { position: absolute; left: 960px; top: 0; width: 170px; height: 232px; margin-left: -85px; opacity: 0; transform-origin: 50% 100%; }
+  #drop .ghost { position: absolute; left: 0; top: 0; width: 170px; height: 232px; }
+  #drop svg { display: block; width: 170px; height: 232px; }
+  #dropCore { position: absolute; left: 0; top: 0; width: 170px; height: 232px; filter: drop-shadow(0 0 26px rgba(255,70,86,0.95)) drop-shadow(0 0 90px rgba(200,20,40,0.75)); }
+
+  /* --- logo --- */
+  #logoWrap { position: absolute; left: 960px; top: 430px; width: 340px; height: 340px; margin: -170px 0 0 -170px; opacity: 0; transform-origin: 50% 50%; }
+  #logoWrap svg { display: block; width: 340px; height: 340px; filter: drop-shadow(0 0 46px rgba(200,30,43,0.65)) drop-shadow(0 0 140px rgba(160,16,30,0.5)); }
+  #logoGlow { position: absolute; left: 50%; top: 50%; width: 760px; height: 760px; margin: -380px 0 0 -380px; border-radius: 50%;
+    background: radial-gradient(circle, rgba(255,90,104,0.34) 0%, rgba(190,24,40,0.16) 34%, rgba(0,0,0,0) 68%); opacity: 0; mix-blend-mode: screen; }
+
+  /* --- title --- */
+  #titleWrap {
+    position: absolute; left: 0; top: 640px; width: 1920px; opacity: 0;
+    filter: drop-shadow(0 0 36px rgba(200,30,43,0.62)) drop-shadow(0 12px 44px rgba(0,0,0,0.9));
+  }
+  #title { text-align: center; white-space: nowrap; font-weight: 800; font-size: 168px; line-height: 1; }
+  #title span {
+    display: inline-block; will-change: transform, opacity;
+    background: linear-gradient(180deg, #ffffff 0%, #ffe9eb 32%, #f2b6bc 66%, #c8555f 100%);
+    -webkit-background-clip: text; background-clip: text;
+    -webkit-text-fill-color: transparent; color: transparent;
+  }
+
+  #rule { position: absolute; left: 960px; top: 852px; height: 1px; width: 0; margin-left: 0; opacity: 0;
+    background: linear-gradient(90deg, rgba(255,140,150,0) 0%, rgba(255,170,178,0.9) 50%, rgba(255,140,150,0) 100%); }
+
+  #tagline {
+    position: absolute; left: 0; top: 880px; width: 1920px; text-align: center; white-space: nowrap; opacity: 0;
+    font-weight: 500; font-size: 27px; color: #f2c7cb; letter-spacing: 0.26em; text-transform: uppercase;
+    text-shadow: 0 0 26px rgba(200,30,43,0.55), 0 4px 20px rgba(0,0,0,0.9);
+  }
+
+  /* --- light sweep + flash + vignette + grain --- */
+  #sweep { position: absolute; top: -300px; left: 0; width: 620px; height: 1700px; opacity: 0; mix-blend-mode: screen;
+    background: linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,226,229,0.06) 30%, rgba(255,255,255,0.34) 50%, rgba(255,226,229,0.06) 70%, rgba(255,255,255,0) 100%);
+    transform-origin: 50% 50%; }
+  #flash { position: absolute; inset: 0; background: radial-gradient(circle at 50% 44%, rgba(255,238,240,0.9) 0%, rgba(255,120,134,0.42) 16%, rgba(180,30,44,0.14) 34%, rgba(120,10,20,0) 52%); opacity: 0; mix-blend-mode: screen; }
+  #vignette { position: absolute; inset: 0; pointer-events: none;
+    background: radial-gradient(120% 100% at 50% 50%, rgba(0,0,0,0) 42%, rgba(0,0,0,0.55) 78%, rgba(0,0,0,0.92) 100%); }
+  #fade { position: absolute; inset: 0; background: #000; opacity: 1; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="world">
+    <div id="glowC"></div>
+    <div id="glowA"></div>
+    <div id="glowB"></div>
+    <canvas id="dust" width="1920" height="1080"></canvas>
+    <div id="rays"></div>
+    <div id="ring1" class="ring"></div>
+    <div id="ring2" class="ring"></div>
+    <div id="ring3" class="ring"></div>
+    <div id="logoGlow"></div>
+    <div id="drop"></div>
+    <div id="logoWrap">
+      <svg viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#2a0d12"/><stop offset="1" stop-color="#12060a"/>
+          </linearGradient>
+          <linearGradient id="dropg" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#ff5a63"/><stop offset="1" stop-color="#c81e2b"/>
+          </linearGradient>
+        </defs>
+        <rect width="128" height="128" rx="28" fill="url(#bg)"/>
+        <rect x="4" y="4" width="120" height="120" rx="24" fill="none" stroke="#3a1016" stroke-width="2"/>
+        <path d="M64 22c14 18 24 31 24 44a24 24 0 0 1-48 0c0-13 10-26 24-44z" fill="url(#dropg)"/>
+        <rect x="40" y="60" width="48" height="32" rx="7" fill="#0d0407"/>
+        <circle cx="64" cy="76" r="11" fill="none" stroke="#ffd7da" stroke-width="4"/>
+        <circle cx="64" cy="76" r="4.5" fill="#ffd7da"/>
+        <rect x="55" y="55" width="18" height="7" rx="3" fill="#0d0407"/>
+      </svg>
+    </div>
+    <div id="titleWrap"><div id="title"><span>B</span><span>l</span><span>o</span><span>o</span><span>d</span><span>C</span><span>a</span><span>m</span></div></div>
+    <div id="rule"></div>
+    <div id="tagline">Native Windows screen recording &nbsp;·&nbsp; Pure Blood</div>
+  </div>
+  <div id="sweep"></div>
+  <div id="flash"></div>
+  <div id="vignette"></div>
+  <div id="fade"></div>
+</div>
+<script>
+(function () {
+  const params = new URLSearchParams(location.search);
+  const T = parseFloat(params.get("t") || "0");
+  const DUR = 9.5;
+  const IMPACT = 3.25;
+  const $ = (id) => document.getElementById(id);
+
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const seg = (t, a, b) => clamp((t - a) / (b - a), 0, 1);
+  const mix = (a, b, p) => a + (b - a) * p;
+  const easeOutCubic = (p) => 1 - Math.pow(1 - p, 3);
+  const easeInCubic = (p) => p * p * p;
+  const easeInOutCubic = (p) => (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2);
+  const easeOutExpo = (p) => (p >= 1 ? 1 : 1 - Math.pow(2, -10 * p));
+
+  // deterministic PRNG for dust
+  function mulberry32(a) {
+    return function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  const rnd = mulberry32(20261228);
+  const dustParts = [];
+  for (let i = 0; i < 300; i++) {
+    dustParts.push({
+      x: rnd() * 1920, y: rnd() * 1080,
+      r: 0.5 + rnd() * rnd() * 2.6,
+      vx: (rnd() - 0.5) * 16, vy: -(4 + rnd() * 26),
+      a: 0.10 + rnd() * 0.55,
+      warm: rnd() > 0.78,
+      tw: rnd() * 6.283, ts: 0.5 + rnd() * 1.7,
+    });
+  }
+  const dustCtx = $("dust").getContext("2d");
+
+  // the falling drop svg
+  const dropEl = $("drop");
+  const dropSvg = (opacity, scale) => `
+    <div class="ghost" style="opacity:${opacity * 0.35}; transform: translateY(${-260 * scale}px) scale(${1.05})">
+      <svg viewBox="0 0 64 88"><path d="M32 2c11 15 19 26 19 36a19 19 0 0 1-38 0c0-10 8-21 19-36z" fill="#ff5a63"/></svg>
+    </div>
+    <div class="ghost" style="opacity:${opacity * 0.55}; filter: blur(14px); transform: translateY(${-120 * scale}px) scale(0.96)">
+      <svg viewBox="0 0 64 88"><path d="M32 2c11 15 19 26 19 36a19 19 0 0 1-38 0c0-10 8-21 19-36z" fill="#ff6470"/></svg>
+    </div>
+    <div id="dropCore">
+      <svg viewBox="0 0 64 88">
+        <defs>
+          <linearGradient id="dg" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#ff8f97"/><stop offset="0.45" stop-color="#f2374a"/><stop offset="1" stop-color="#a80f1e"/>
+          </linearGradient>
+          <radialGradient id="dh" cx="0.36" cy="0.42" r="0.5">
+            <stop offset="0" stop-color="#fff1f2" stop-opacity="0.95"/><stop offset="0.5" stop-color="#ffb3ba" stop-opacity="0.35"/><stop offset="1" stop-color="#ffb3ba" stop-opacity="0"/>
+          </radialGradient>
+        </defs>
+        <path d="M32 2c11 15 19 26 19 36a19 19 0 0 1-38 0c0-10 8-21 19-36z" fill="url(#dg)"/>
+        <ellipse cx="25" cy="40" rx="7" ry="10" fill="url(#dh)"/>
+      </svg>
+    </div>`;
+
+  // ---- background ----
+  const bgIn = easeOutCubic(seg(T, 0.0, 1.3));
+  $("glowA").style.opacity = bgIn * (0.72 + 0.28 * Math.sin(T * 0.9));
+  $("glowB").style.opacity = bgIn * (0.6 + 0.4 * Math.sin(T * 1.3 + 1.1));
+  $("glowC").style.opacity = bgIn * (0.7 + 0.3 * Math.sin(T * 0.7 + 2.0));
+  const push = 1 + 0.06 * easeInOutCubic(seg(T, 0, DUR));
+  $("glowA").style.transform = `translate(${-60 * Math.sin(T * 0.35)}px, ${40 * Math.cos(T * 0.28)}px) scale(${0.9 + 0.22 * easeInOutCubic(seg(T, 0, DUR))})`;
+  $("glowB").style.transform = `translate(${80 * Math.sin(T * 0.42 + 1)}px, ${-50 * Math.cos(T * 0.31)}px) scale(${1 + 0.18 * easeInOutCubic(seg(T, 0, DUR))})`;
+  $("glowC").style.transform = `translate(0px, ${30 * Math.sin(T * 0.5)}px) scale(${0.95 + 0.25 * easeInOutCubic(seg(T, 0, DUR))})`;
+
+  // ---- dust ----
+  dustCtx.clearRect(0, 0, 1920, 1080);
+  dustCtx.globalCompositeOperation = "lighter";
+  const dustAlpha = easeOutCubic(seg(T, 0.0, 0.9)) * (0.75 + 0.35 * seg(T, IMPACT, IMPACT + 1.2));
+  for (const p of dustParts) {
+    const x = ((p.x + p.vx * T) % 1920 + 1920) % 1920;
+    const y = ((p.y + p.vy * T) % 1080 + 1080) % 1080;
+    const tw = 0.55 + 0.45 * Math.sin(T * p.ts * 2 + p.tw);
+    const a = p.a * tw * dustAlpha;
+    const rad = p.r * 4.5;
+    const g = dustCtx.createRadialGradient(x, y, 0, x, y, rad);
+    if (p.warm) g.addColorStop(0, `rgba(255,150,160,${a})`);
+    else g.addColorStop(0, `rgba(255,214,214,${a})`);
+    g.addColorStop(1, "rgba(255,190,190,0)");
+    dustCtx.fillStyle = g;
+    dustCtx.beginPath(); dustCtx.arc(x, y, rad, 0, 6.283185); dustCtx.fill();
+  }
+
+  // ---- rays ----
+  const rayIn = easeOutCubic(seg(T, IMPACT, IMPACT + 1.4));
+  const rayOut = 1 - easeInCubic(seg(T, 8.3, DUR));
+  $("rays").style.opacity = rayIn * rayOut * (0.55 + 0.25 * Math.sin(T * 1.4));
+  $("rays").style.transform = `rotate(${(T - IMPACT) * 5.5}deg) scale(${0.86 + 0.14 * easeOutCubic(seg(T, IMPACT, IMPACT + 2))})`;
+
+  // ---- falling drop ----
+  const DROP_START = 1.35, DROP_LEN = IMPACT - DROP_START;
+  if (T >= DROP_START - 0.15 && T <= IMPACT + 0.06) {
+    const p = easeInCubic(seg(T, DROP_START, IMPACT)) * 0.86 + 0.14 * seg(T, DROP_START, IMPACT);
+    const yEnd = 392;
+    const y = mix(-260, yEnd, p);
+    const scale = mix(0.62, 1.0, easeOutCubic(seg(T, DROP_START, IMPACT - 0.5)));
+    const stretch = 1 + 0.55 * easeInCubic(seg(T, DROP_START + 0.2, IMPACT));
+    const a = Math.min(1, seg(T, DROP_START, DROP_START + 0.25)) * (1 - seg(T, IMPACT - 0.02, IMPACT + 0.06));
+    dropEl.style.opacity = a;
+    dropEl.style.transform = `translateY(${y}px) scale(${scale}) scaleY(${stretch})`;
+    dropEl.innerHTML = dropSvg(1, stretch);
+  } else {
+    dropEl.style.opacity = 0;
+  }
+
+  // ---- impact shockwaves ----
+  function ring(el, delay, life, maxR, alphaPow) {
+    const p = seg(T, IMPACT + delay, IMPACT + delay + life);
+    const alive = p > 0 && p < 1;
+    el.style.opacity = alive ? Math.pow(1 - p, alphaPow) : 0;
+    if (alive) {
+      const r = easeOutCubic(p) * maxR;
+      el.style.transform = `scale(${r / 100})`;
+    }
+  }
+  ring($("ring1"), 0.0, 0.95, 980, 1.9);
+  ring($("ring2"), 0.07, 1.25, 1240, 2.2);
+  ring($("ring3"), 0.16, 1.6, 1500, 2.6);
+
+  // ---- logo ----
+  const logoP = seg(T, IMPACT, IMPACT + 1.05);
+  if (T >= IMPACT) {
+    const l = easeOutExpo(logoP);
+    const float = 7 * Math.sin((T - IMPACT) * 1.15);
+    const breathe = 1 + 0.012 * Math.sin((T - IMPACT) * 1.7);
+    const exit = 1 - easeInCubic(seg(T, 8.35, DUR));
+    $("logoWrap").style.opacity = Math.min(1, seg(T, IMPACT, IMPACT + 0.35)) * exit;
+    $("logoWrap").style.transform = `translateY(${float}px) scale(${mix(0.42, 1, l) * breathe}) rotate(${mix(-9, 0, l)}deg)`;
+    $("logoWrap").style.filter = `blur(${(1 - easeOutCubic(seg(T, IMPACT, IMPACT + 0.6))) * 22}px)`;
+    const gl = easeOutCubic(seg(T, IMPACT, IMPACT + 0.5)) * (0.62 + 0.38 * Math.sin((T - IMPACT) * 1.3)) * exit;
+    $("logoGlow").style.opacity = gl;
+    $("logoGlow").style.transform = `scale(${0.6 + 0.5 * easeOutCubic(seg(T, IMPACT, IMPACT + 1.5))})`;
+  } else {
+    $("logoWrap").style.opacity = 0;
+    $("logoGlow").style.opacity = 0;
+  }
+
+  // ---- title ----
+  const titleStart = IMPACT + 0.95;
+  const letters = $("title").querySelectorAll("span");
+  const titleOut = 1 - easeInCubic(seg(T, 8.35, DUR));
+  $("titleWrap").style.opacity = seg(T, titleStart, titleStart + 0.3) * titleOut;
+  $("title").style.letterSpacing = `${mix(0.085, 0.012, easeOutCubic(seg(T, titleStart, titleStart + 1.5)))}em`;
+  letters.forEach((el, i) => {
+    const s = titleStart + i * 0.058;
+    const p = easeOutCubic(seg(T, s, s + 0.6));
+    el.style.opacity = p;
+    el.style.transform = `translateY(${mix(34, 0, p)}px) scale(${mix(1.08, 1, p)})`;
+  });
+
+  // ---- rule + tagline ----
+  const ruleP = easeOutCubic(seg(T, titleStart + 0.85, titleStart + 1.55));
+  const ruleOut = 1 - easeInCubic(seg(T, 8.35, DUR));
+  $("rule").style.opacity = ruleP * ruleOut;
+  $("rule").style.width = `${ruleP * 620}px`;
+  $("rule").style.marginLeft = `${-ruleP * 310}px`;
+
+  const tagP = easeOutCubic(seg(T, titleStart + 1.0, titleStart + 1.9));
+  $("tagline").style.opacity = tagP * ruleOut;
+  $("tagline").style.letterSpacing = `${mix(0.40, 0.245, tagP)}em`;
+  $("tagline").style.transform = `translateY(${mix(12, 0, tagP)}px)`;
+
+  // ---- light sweep ----
+  const sw = seg(T, IMPACT + 2.35, IMPACT + 3.5);
+  if (sw > 0 && sw < 1) {
+    $("sweep").style.opacity = Math.sin(sw * Math.PI) * 0.9;
+    $("sweep").style.transform = `translateX(${mix(-700, 2000, easeInOutCubic(sw))}px) skewX(-18deg)`;
+  } else {
+    $("sweep").style.opacity = 0;
+  }
+  const sw2 = seg(T, 7.15, 8.05);
+  if (sw2 > 0 && sw2 < 1) {
+    $("sweep").style.opacity = Math.max($("sweep").style.opacity, Math.sin(sw2 * Math.PI) * 0.55);
+    if (!(sw > 0 && sw < 1)) $("sweep").style.transform = `translateX(${mix(-700, 2000, easeInOutCubic(sw2))}px) skewX(-18deg)`;
+  }
+
+  // ---- flash ----
+  if (T >= IMPACT) {
+    const fl = Math.exp(-(T - IMPACT) / 0.10) * 0.8 + Math.exp(-(T - IMPACT) / 0.5) * 0.12;
+    const pulse = 0.16 * Math.exp(-Math.pow((T - 6.6) / 0.18, 2));
+    $("flash").style.opacity = clamp(fl + pulse, 0, 1);
+  } else {
+    $("flash").style.opacity = 0;
+  }
+
+  // ---- camera: push + impact shake ----
+  const shakeAmp = T >= IMPACT ? 26 * Math.exp(-(T - IMPACT) / 0.17) : 0;
+  const sx = shakeAmp * Math.sin((T - IMPACT) * 63.0);
+  const sy = shakeAmp * 0.8 * Math.cos((T - IMPACT) * 47.0);
+  const rot = shakeAmp * 0.014 * Math.sin((T - IMPACT) * 39.0);
+  const hover = 4 * Math.sin(T * 0.55);
+  $("world").style.transform = `translate(${sx}px, ${sy + hover}px) rotate(${rot}deg) scale(${push})`;
+
+  // ---- fade in / out ----
+  const fin = 1 - easeOutCubic(seg(T, 0.0, 1.1));
+  const fout = easeInCubic(seg(T, 8.35, DUR));
+  $("fade").style.opacity = clamp(Math.max(fin, fout), 0, 1);
+})();
+</script>
+</body>
+</html>

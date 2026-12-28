@@ -4,6 +4,15 @@ All notable changes to BloodCam are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Intro trailer** — `docs/demo/bloodcam-intro.mp4`, a 9.5 s 1920×1080 title sequence with a
+  synthesized score, and `scripts/make_intro.py` to regenerate it (HTML stage captured with
+  headless Chrome, soundtrack synthesized with numpy, muxed with ffmpeg). No stock footage, no
+  licensed music, no new runtime dependencies for the app.
+
 ## [0.1.2] - 2026-12-28
 
 Application icon, a version-free window title and updated README screenshots.

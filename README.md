@@ -125,6 +125,14 @@ Both clips were recorded by `bloodcam.exe` itself while its own window was being
 | [**screen-mode.mp4**](docs/demo/screen-mode.mp4) (14 s) | Screen source selected, Record pressed, live timer and frame counter, Stop, saved file. |
 | [**window-mode.mp4**](docs/demo/window-mode.mp4) (14 s) | Source switched to Window, the visible-window picker, a window selected, recording that window, Stop, saved file. |
 
+### Intro
+
+[**bloodcam-intro.mp4**](docs/demo/bloodcam-intro.mp4) — the 9.5 s BloodCam title sequence
+(1920×1080, 30 fps, H.264 + AAC): a blood drop falls, lands with a shockwave, the logo rises and
+the title sweeps in. `scripts/make_intro.py` regenerates it: `scripts/intro/intro.html` is a
+deterministic stage captured frame by frame with headless Chrome, and the soundtrack is
+synthesized from scratch with numpy — no stock footage and no licensed music.
+
 ### How BloodCam compares with OBS Studio
 
 Feature and footprint comparison only; no OBS code, logo or assets are used or copied.
